@@ -9,6 +9,20 @@
 *.safetensors
 *.pt
 *.ckpt
+# trained models, adapters and embeddings stay private (user, 2026-11-30: possible commercial app); see .githooks
+*.pth
+*.onnx
+*.bin
+*.gguf
+*.h5
+*.pb
+*.npz
+*.npy
+*.task
+*.litertlm
+*.apk
+**/adapters/
+**/lora_out/
 results/runs/*/
 !results/runs/.gitkeep
 # python

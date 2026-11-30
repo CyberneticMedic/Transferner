@@ -606,9 +606,10 @@ Newest at the bottom. Format: ID · date · decision · why.
 ### Checks and release
 - Unit tests: Kotlin 110 pass (3 opt-in skipped; 58 in 0.7.2); pytest 60 pass.
 - Staging server on 127.0.0.1:8766: app 0.7.3 downloads bundle 0.9 (Moto CPU variant, 1.2 s) and updates 0.8 → 0.9 in 0.4 s with the species model moved, not fetched (`UpgradeTest` now takes `-Ptransferner.mirrorFrom/mirrorTo`).
-- **Bundle 0.9 staged, not published** (`--no-publish --min-app 14`). Same models as 0.8; a phone on 0.8 fetches 4 files, 3.4 MB (catalog, forage, species, tuning). Goldens rewritten (0.8's in `app_golden.0.8`). App 0.7.2 refuses it until updated.
+- **Bundle 0.9** built with `--no-publish --min-app 14`, then published (below). Same models as 0.8; a phone on 0.8 fetches 4 files, 3.4 MB (catalog, forage, species, tuning). Goldens rewritten (0.8's in `app_golden.0.8`). App 0.7.2 refuses it until updated.
 - **APK 0.7.3** built (sha256 13226201…, same signing key).
-- **Not yet:** publishing (user's approval), the T2 result, and checks only the phone can do:
+- **Published 2026-11-30 16:41** with the user's approval ("Publish both now"): app.json → 0.7.3 (versionCode 14, sha256 13226201…), then latest.json → 0.9 (min_app 14). Checked over the LAN and the tailnet (latest.json, app.json, the APK's hash, 0.9/catalog.json). 0.7.2, its app.json and 0.8's latest.json are kept in `$TRANSFERNER_DATA/ops/app_backup/0.7.2/` for rollback.
+- **Not yet:** the T2 result, and checks only the phone can do:
   - Home within 1 s of the Download tap;
   - screen off until done;
   - swipe away and reopen mid-download (Live and Save still work);

@@ -13,10 +13,18 @@ text:
   combine: mean                 # average normalized template embeddings per species
 heads:
   zero_shot: true
-  linear_probe:
+  linear_probe:                 # recipe from the 2026-11-18 sweep (D-025); selected on regional val
     init_from_text: true
-    epochs: 30
+    epochs: 10
     lr: 1.0e-3
+    anchor: 1.0                 # L2 pull of W back to the text embeddings
+    logit_adjust: 0.5           # train on logits + 0.5*log(train prior); predict without
+    freeze_zero_shot: false     # freezing rare species' text rows did not keep their zero-shot accuracy
+    label_smoothing: 0.0        # 0.1 cost 0.3 pt regional val
+    train_ext: true             # + out-of-region recent photos of rare species (D-026)
+    shrink_k: 0                 # off. 30 = rare rows -> normalize(a*W + (1-a)*text), a = n/(n+k): rare species
+    shrink_below: 100           #   +20 pt but common -0.5 pt top-1 and mosses -5 pt (D-026); a product choice
+    w_field: 8                  # loss weight of field photos (regional train + train_ext) vs ToL (D-030)
   lora:                         # experimental only (D-010)
     enabled: false
     r: 16
@@ -26,6 +34,8 @@ calibration:
   method: temperature           # fit on val; reported via ECE + reliability diagrams
 output:
   top_k: 5                      # Pl@ntNet-style relative percentages (D-013)
-efficiency:                     # research axis
-  token_merging_r: [0, 8, 16]   # ToMe tokens merged per block
+efficiency:                     # research axis (models/efficient.py, eval/efficiency.py)
+  token_merging_r: [0, 2, 4, 6] # ToMe tokens merged per block; ViT-H has 32 blocks x 257 tokens, r=8 -> 5 left
   drop_last_blocks: [0, 2, 4]
+  resolution: [224, 196, 168]
+  quant_target: 0.98            # partial W8A8 must keep >= 98% of FP16 test top-1 (user, 2026-11-19)

@@ -598,6 +598,12 @@ def main() -> None:
     ap.add_argument("--append", action="store_true", help="append to --out instead of overwriting")
     ap.add_argument("--out", default="", help="results table (default results/tables/warning_flags[_<live>].csv)")
     ap.add_argument("--write-parity", default="", help="write the Kotlin parity fixture to this path and exit")
+    ap.add_argument("--confident-capture", type=float, default=0.0,
+                    help="also score the user's 2026-11-30 rule: when the top species has p >= this, the banner considers "
+                         "only that species (its own rows, relatives, congener union); 0 = off")
+    ap.add_argument("--confident-live", type=float, default=0.0,
+                    help="also score: when the top genus has p >= this, the live row and the walk buzz consider only "
+                         "that genus; 0 = off")
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[3]
     if args.write_parity:
@@ -712,11 +718,19 @@ def main() -> None:
             show, ser = capture_app_flags(pm, A, bs, cmin)
             f[f"app {args.rules} banner"] = show
             f[f"app {args.rules} banner, serious headline"] = ser
+            if args.confident_capture > 0:
+                t1, p1 = pm.argmax(1), pm.max(1)
+                conf = p1 >= args.confident_capture
+                own = A["flagged"][t1] | (A["conditional"][t1] & (p1 >= cmin))
+                kc = f"app {args.rules} banner, top species only when p1>={args.confident_capture}"
+                f[kc] = np.where(conf, own, show)
+                f[kc + ", serious headline"] = np.where(conf, own & A["serious_headline"][t1], ser)
             for k, v in f.items():
                 flags.setdefault(k, []).append(v)
         fl = {k: np.concatenate(v) for k, v in flags.items()}
         out = {k: v for k, v in fl.items() if not k.endswith("serious headline")}
-        out[f"app {args.rules} banner"] = (fl[f"app {args.rules} banner"], fl[f"app {args.rules} banner, serious headline"])
+        for k in [k for k in fl if k + ", serious headline" in fl]:
+            out[k] = (fl[k], fl[k + ", serious headline"])
         add_all("capture", split, out, y)
 
     d = root / "artifacts/detector" / args.live
@@ -761,6 +775,13 @@ def main() -> None:
         if args.rules != "app072":                # app072's buzz genera are its live level-2 genera
             hap2 = (p[:, gw == 2].sum(1) >= th) & gate
             f[f"app {args.rules} walk haptic variant: every live-level-2 genus mass>={th} +presence>={pw}"] = (hap2, hap2)
+        if args.confident_live > 0:
+            t1, q1 = p.argmax(1), p.max(1)
+            conf = q1 >= args.confident_live
+            kc = f"top genus only when p1>={args.confident_live}"
+            f[f"app {args.rules} live row, {kc}"] = (np.where(conf, (gw[t1] > 0) & gate, row), np.where(conf, (gw[t1] == 2) & gate, row_ser))
+            hc = np.where(conf, (gb[t1] == 2) & gate, hap)
+            f[f"app {args.rules} walk haptic, {kc}"] = (hc, hc)
         add_all("live", split, f, cls)
 
     df = pd.DataFrame(rows)

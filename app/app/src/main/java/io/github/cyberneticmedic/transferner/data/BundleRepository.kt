@@ -9,13 +9,17 @@ import io.github.cyberneticmedic.transferner.core.Tuning
 import io.github.cyberneticmedic.transferner.core.HeadMeta
 import io.github.cyberneticmedic.transferner.core.Latest
 import io.github.cyberneticmedic.transferner.core.Manifest
+import io.github.cyberneticmedic.transferner.core.ManifestFile
 import io.github.cyberneticmedic.transferner.core.SpeciesModelMeta
 import io.github.cyberneticmedic.transferner.core.SpeciesModels
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class Progress(val doneBytes: Long, val totalBytes: Long, val file: String, val variant: String = "")
 
@@ -39,7 +43,8 @@ class BundleFiles(
  * latest.json -> manifest.json -> species.json, lets the caller pick a species-model variant for this
  * phone, then fetches the common files plus that variant's files only. Every file's SHA-256 is checked
  * against the manifest before it is renamed into place; files already present with the right size and
- * hash are kept, so an interrupted download, or a switch to another variant, resumes file by file.
+ * hash are kept, and a partly fetched file is resumed with an HTTP Range request (D-051), so an interrupted
+ * download, or a switch to another variant, resumes where it stopped.
  */
 /** [appVersion]: this app's versionCode; files grouped "app:<N>" are fetched and used only when it is >= N. */
 class BundleRepository(private val root: File, private val appVersion: Long = Long.MAX_VALUE) {
@@ -75,15 +80,12 @@ class BundleRepository(private val root: File, private val appVersion: Long = Lo
         )
     }
 
-    private fun get(url: String): HttpURLConnection {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 60_000
-        if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} for $url")
-        return c
+    /** A small JSON file; the error body of a non-200 answer is read and closed (0.7.2 left the connection open). */
+    private fun text(url: String): String {
+        val c = HttpFetch.open(url)
+        if (c.responseCode != 200) { val code = c.responseCode; HttpFetch.discard(c); throw IOException("HTTP $code for $url") }
+        return c.inputStream.use { it.readBytes().decodeToString() }
     }
-
-    private fun text(url: String) = get(url).inputStream.use { it.readBytes().decodeToString() }
 
     /** The server's current bundle (latest.json). Blocking. */
     fun remoteLatest(server: String): Latest {
@@ -104,10 +106,9 @@ class BundleRepository(private val root: File, private val appVersion: Long = Lo
 
     /**
      * Any file the installed manifest lists but [dir] lacks is taken from another version directory under the root
-     * when its size and SHA-256 match the installed manifest. That is where an interrupted update leaves them:
-     * download() moves unchanged files into the new version's directory before fetching the rest, and a killed app
-     * never moves them back. In 0.7.1 and earlier the installed bundle then stopped loading (Setup, no models on the
-     * phone) until the update was retried and finished. Returns how many files were moved back.
+     * when its size and SHA-256 match the installed manifest. That is where a killed update leaves them: since D-051
+     * only a kill during the commit (the renames at the end of download()), and with 0.7.2 and earlier a kill at
+     * any point of the update, which moved the unchanged files first. Returns how many files were moved back.
      */
     fun repairInstalled(dir: File, manifest: Manifest, variant: String): Int {
         val lacking = manifest.files.filter { it.wantedFor(variant, appVersion) && File(dir, it.path).length() != it.bytes }
@@ -126,21 +127,24 @@ class BundleRepository(private val root: File, private val appVersion: Long = Lo
 
     /**
      * Blocking; call off the main thread. [choose] picks the variant from the server's species.json (or
-     * returns a fixed one). Fails early, before any large file, when the phone lacks the storage.
+     * returns a fixed one). Fails early, before any large file, when the phone lacks the storage. [cancel] is
+     * polled between reads: a cancelled download throws [DownloadCancelled] and keeps its .part files for a resume.
      */
-    fun download(server: String, choose: (SpeciesModels) -> String, appVersion: Long = this.appVersion, onProgress: (Progress) -> Unit): Pair<String, String> {
-        // one download at a time in the whole process (an earlier screen's download can outlive its ViewModel),
-        // and never beside load()'s repair
-        if (!LOCK.tryLock(30, java.util.concurrent.TimeUnit.SECONDS)) throw IOException("a model download is already running; wait for it to finish")
+    fun download(server: String, choose: (SpeciesModels) -> String, appVersion: Long = this.appVersion,
+                 cancel: () -> Boolean = { false }, onProgress: (Progress) -> Unit): Pair<String, String> {
+        // one download at a time in the whole process, and never beside load()'s repair
+        if (!LOCK.tryLock(30, TimeUnit.SECONDS)) throw IOException("a model download is already running; wait for it to finish")
         try {
-            return downloadLocked(server, choose, appVersion, onProgress)
+            return downloadLocked(server, choose, appVersion, cancel, onProgress)
         } finally {
             LOCK.unlock()
         }
     }
 
-    private fun downloadLocked(server: String, choose: (SpeciesModels) -> String, appVersion: Long, onProgress: (Progress) -> Unit): Pair<String, String> {
+    private fun downloadLocked(server: String, choose: (SpeciesModels) -> String, appVersion: Long,
+                               cancel: () -> Boolean, onProgress: (Progress) -> Unit): Pair<String, String> {
         val base = if (server.endsWith("/")) server else "$server/"
+        if (cancel()) throw DownloadCancelled()
         val latest = BundleJson.decodeFromString<Latest>(text(base + "latest.json"))
         if (latest.minApp > appVersion)
             throw IOException("model bundle ${latest.version} needs a newer app: update the app first (Settings → Updates)")
@@ -153,77 +157,104 @@ class BundleRepository(private val root: File, private val appVersion: Long = Lo
         val dir = File(root, manifest.version).apply { mkdirs() }
         val wanted = manifest.files.filter { it.wantedFor(variant, appVersion) }
         val total = wanted.sumOf { it.bytes }
-        val missing = wanted.filter { File(dir, it.path).length() != it.bytes }.sumOf { it.bytes }
+        // A new bundle version: unchanged files (same path, size and hash) are taken from the installed version, but
+        // only at the commit below. Until then the installed bundle stays complete, so a ViewModel created during the
+        // download (the app reopened while DownloadService runs) still loads it. 0.7.2 moved them first (D-050).
+        val prevDir = installed()?.first?.takeIf { it != manifest.version }?.let { File(root, it) }
+        val oldHash = prevDir?.let { File(it, "manifest.json") }?.takeIf { it.exists() }
+            ?.let { BundleJson.decodeFromString<Manifest>(it.readText()).files.associate { f -> f.path to f.sha256 } }.orEmpty()
+        val reuse = wanted.filter { f -> prevDir != null && oldHash[f.path] == f.sha256 && !File(dir, f.path).exists() &&
+            File(prevDir, f.path).length() == f.bytes }.toSet()
+        val missing = wanted.filter { it !in reuse && File(dir, it.path).length() != it.bytes }
+            .sumOf { it.bytes - File(dir, it.path + ".part").length().coerceIn(0, it.bytes) }
         if (root.usableSpace < missing + 200L * 1024 * 1024)
             throw IOException("not enough storage: need %.0f MB free, have %.0f MB".format(missing / 1048576.0 + 200, root.usableSpace / 1048576.0))
-        var done = 0L
-        val buf = ByteArray(1 shl 16)
-        // a new bundle version: move unchanged files (same path, size and hash) over from the installed version
-        // instead of downloading them again (the species model alone is 0.3 to 0.6 GB). If this download fails
-        // they are moved back (below); if the app is killed, load() moves them back (repairInstalled).
-        val moved = mutableListOf<Pair<File, File>>()
-        val prevVersion = installed()?.first
-        prevVersion?.takeIf { it != manifest.version }?.let { prev ->
-            val old = BundleJson.decodeFromString<Manifest>(File(root, "$prev/manifest.json").takeIf { it.exists() }?.readText() ?: return@let)
-            val oldHash = old.files.associate { it.path to it.sha256 }
-            for (f in wanted) {
-                val src = File(root, "$prev/${f.path}")
-                val dst = File(dir, f.path)
-                if (!dst.exists() && oldHash[f.path] == f.sha256 && src.length() == f.bytes) {
-                    dst.parentFile?.mkdirs()
-                    if (src.renameTo(dst)) moved += src to dst
-                }
+
+        // progress from several workers: one counter, and reports that never go backwards
+        val done = AtomicLong(0)
+        val reported = AtomicLong(-1)
+        val reportLock = Any()
+        fun progress(file: String, n: Long, force: Boolean = false) {
+            val d = done.addAndGet(n)
+            if (!force && d - reported.get() <= (1 shl 20)) return
+            synchronized(reportLock) {
+                val now = done.get().coerceIn(0, total)
+                if (now > reported.get()) { reported.set(now); onProgress(Progress(now, total, file, variant)) }
             }
         }
+        val stop = AtomicBoolean(false)
+        val stopped = { stop.get() || cancel() }
+        val verified = java.util.Collections.synchronizedList(mutableListOf<ManifestFile>())
+        // Small files (thumbnails: 4,190 of 4,201 in bundle 0.8) are latency-bound, one request each: fetch several
+        // at once. The largest go first, so the species model streams while the thumbnails come in beside it.
+        val order = wanted.sortedByDescending { it.bytes }
+        val pool = Executors.newFixedThreadPool(PARALLEL.coerceAtMost(order.size.coerceAtLeast(1)))
+        val cause = AtomicReference<Throwable?>(null)         // the first real failure, not the stops it caused
         try {
-            for (f in wanted) {
-                val dst = File(dir, f.path)
-                if (dst.length() == f.bytes && sha256(dst) == f.sha256) { done += f.bytes; onProgress(Progress(done, total, f.path, variant)); continue }
-                dst.parentFile?.mkdirs()
-                val part = File(dst.path + ".part")
-                val md = MessageDigest.getInstance("SHA-256")
-                get(vbase + f.path).inputStream.use { inp ->
-                    part.outputStream().use { out ->
-                        var last = 0L
-                        while (true) {
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n); md.update(buf, 0, n); done += n
-                            if (done - last > (1 shl 20)) { onProgress(Progress(done, total, f.path, variant)); last = done }
-                        }
+            val jobs = order.map { f -> pool.submit<Unit> {
+                if (stopped()) throw DownloadCancelled()
+                try {
+                    if (f in reuse && sha256(File(prevDir!!, f.path)) == f.sha256) {   // hashed in place, moved at the commit
+                        verified += f; progress(f.path, f.bytes, force = true)
+                    } else {
+                        fetchFile(vbase + f.path, f, dir, stopped) { n -> progress(f.path, n) }
+                        progress(f.path, 0, force = true)
                     }
+                } catch (e: Throwable) {
+                    if (e !is DownloadCancelled) cause.compareAndSet(null, e)
+                    stop.set(true)
+                    throw e
                 }
-                val got = md.digest().joinToString("") { "%02x".format(it) }
-                if (got != f.sha256) { part.delete(); throw IOException("checksum mismatch for ${f.path}") }
-                if (!part.renameTo(dst)) throw IOException("could not move ${f.path} into place")
-                onProgress(Progress(done, total, f.path, variant))
+            } }
+            var any: Throwable? = null
+            for (j in jobs) try { j.get() } catch (e: ExecutionException) { if (any == null) any = e.cause ?: e }
+            if (any != null) throw cause.get() ?: any
+        } finally {
+            pool.shutdownNow()
+        }
+        // commit: move the unchanged files over, then name the new version in current.txt. A kill in between leaves the
+        // installed bundle incomplete; load() repairs that (repairInstalled). A failed rename moves them back now.
+        val moved = mutableListOf<Pair<File, File>>()
+        try {
+            for (f in verified) {
+                val src = File(prevDir!!, f.path)
+                val dst = File(dir, f.path)
+                dst.parentFile?.mkdirs()
+                if (!dst.exists()) { if (!src.renameTo(dst)) throw IOException("could not move ${f.path} into place"); moved += src to dst }
             }
             File(dir, "manifest.json").writeText(manifestText)
         } catch (e: Throwable) {
-            // the installed bundle (still named by current.txt) gets its files back, so it keeps working
-            if (installed()?.first == prevVersion)
-                for ((src, dst) in moved) if (!src.exists() && dst.exists()) { src.parentFile?.mkdirs(); dst.renameTo(src) }
+            for ((src, dst) in moved) if (!src.exists() && dst.exists()) { src.parentFile?.mkdirs(); dst.renameTo(src) }
             throw e
         }
         // other variants' model files are not needed on this phone
         manifest.files.filter { !it.wantedFor(variant, appVersion) }.forEach { File(dir, it.path).delete() }
-        current.writeText("${manifest.version} $variant")
+        val tmp = File(root, "current.txt.tmp")
+        tmp.writeText("${manifest.version} $variant")
+        if (!tmp.renameTo(current)) { current.writeText("${manifest.version} $variant"); tmp.delete() }
         root.listFiles()?.filter { it.isDirectory && it.name != manifest.version }?.forEach { it.deleteRecursively() }
         return manifest.version to variant
     }
 
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { inp ->
-            val b = ByteArray(1 shl 16)
-            while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
+    /** One file into [dir]: kept when already complete, else fetched (resumed from its .part) and renamed into place. */
+    private fun fetchFile(url: String, f: ManifestFile, dir: File, stopped: () -> Boolean, onBytes: (Long) -> Unit) {
+        val dst = File(dir, f.path)
+        if (dst.length() == f.bytes && sha256(dst) == f.sha256) { onBytes(f.bytes); return }
+        val part = File(dst.path + ".part")
+        HttpFetch.fetch(url, part, f.bytes, f.sha256, stopped, onBytes)
+        if (dst.exists()) dst.delete()
+        if (!part.renameTo(dst)) throw IOException("could not move ${f.path} into place")
     }
+
+    private fun sha256(f: File): String = HttpFetch.sha256(f)
 
     companion object {
         /** Serialises download() and load()'s repair across every repository instance in the process. */
         private val LOCK = java.util.concurrent.locks.ReentrantLock()
+
+        /** Files fetched at once. Each thumbnail costs about 128 ms over the tailnet and 26 ms on the LAN (server log,
+         *  2026-11-24/26); a scratch test at 30 ms a request went from 13.7 to 77.8 files/s with 6 (D-051). */
+        const val PARALLEL = 6
 
         /** Sidecar of the detector with region outputs (bundle.py --detector-regions). */
         const val REGIONS_META = "detector_rg.json"

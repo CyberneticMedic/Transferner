@@ -19,8 +19,17 @@ data class Tuning(
     /** Boxes after the first need the slider value plus this, and at least [secondaryFloor] (D-039 regression fix). */
     @SerialName("secondary_offset") val secondaryOffset: Float = 0.15f,
     @SerialName("secondary_floor") val secondaryFloor: Float = 0.4f,
-    /** A box this much inside a kept box is dropped, unless the kept box fills the frame. */
+    /** A box this much inside a kept box is dropped, unless the kept box fills the frame (see [containExemptFill]). */
     val containment: Float = 0.8f,
+    /** D-051 box rules (app 0.7.3; every default is app 0.7.2's behaviour). A kept box covering at least this share of
+     *  the frame does not suppress the boxes inside it (0.7.2: 0.8). Above 1 the exemption is off (rules C1, C4a). */
+    @SerialName("contain_exempt_fill") val containExemptFill: Float = 0.8f,
+    /** Symmetric containment (rule C3): a later box that holds a kept box at [containment] and scores at least this
+     *  times it replaces it, unless the later box fills the frame ([BoxRules.fillsFrame]). 0 = off (0.7.2). */
+    @SerialName("contain_outer_ratio") val containOuterRatio: Float = 0f,
+    /** Candidate boxes kept after NMS (0.7.2: 6), and boxes shown after the tracker (0.7.2: 3). */
+    @SerialName("max_candidates") val maxCandidates: Int = 6,
+    @SerialName("max_shown") val maxShown: Int = 3,
     /** Whole-frame label EMA time constant (alpha = 1 - exp(-dt / tau)); 0.56 s = alpha 0.2 at 8 fps. */
     @SerialName("label_tau_s") val labelTauS: Float = 0.56f,
     /** Warning (and walk-scoring) EMA: faster than the label, as 0.5's alpha 0.4 at 8 fps, so a brief toxic
@@ -111,21 +120,29 @@ object BoxRules {
         return if (a <= 0f) 0f else inter / a
     }
 
+    /** The live screen draws a first box this large as a "Plant fills the frame" bracket (LiveScreen), and such a
+     *  box never replaces a smaller kept one under the symmetric rule. Fixed at 0.8 (D-051). */
     fun fillsFrame(b: Box, size: Int) = area(b) >= 0.8f * size * size
 
     /**
      * Candidate boxes (best first, after NMS) -> the boxes worth showing: the best from [primaryThr], the rest
-     * from max(primaryThr + offset, floor), and no box mostly inside a kept box unless that kept box fills the
-     * frame (then the sub-frame boxes are the interesting ones). Greedy NMS cannot remove nested boxes: their
-     * IoU equals their area ratio (audit: 70-87% of second boxes sat inside the first).
+     * from max(primaryThr + offset, floor), and no box mostly inside a kept box unless that kept box covers at
+     * least [Tuning.containExemptFill] of the frame (then the sub-frame boxes are the interesting ones). Greedy NMS
+     * cannot remove nested boxes: their IoU equals their area ratio (audit: 70-87% of second boxes sat inside the
+     * first). D-051: with [Tuning.containOuterRatio] > 0, a later box that holds kept boxes (a plant around its
+     * leaves and flowers) and scores at least that ratio times each replaces them, unless it fills the frame itself.
+     * The defaults reproduce app 0.7.2 exactly (BoxRulesTest checks it on random candidates).
      */
     fun organize(cands: List<Box>, primaryThr: Float, t: Tuning, size: Int, max: Int = 4): List<Box> {
         val secondary = max(primaryThr + t.secondaryOffset, t.secondaryFloor)
+        val exempt = t.containExemptFill * size * size
         val kept = ArrayList<Box>()
         for (b in cands) {
             if (kept.size >= max) break
             if (b.score < (if (kept.isEmpty()) primaryThr else secondary)) continue
-            if (kept.any { k -> !fillsFrame(k, size) && inside(b, k) >= t.containment }) continue
+            if (kept.any { k -> !(area(k) >= exempt) && inside(b, k) >= t.containment }) continue
+            if (t.containOuterRatio > 0f && !fillsFrame(b, size))
+                kept.removeAll { k -> inside(k, b) >= t.containment && b.score >= t.containOuterRatio * k.score }
             kept.add(b)
         }
         return kept

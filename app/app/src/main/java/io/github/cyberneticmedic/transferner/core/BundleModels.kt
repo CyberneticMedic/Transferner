@@ -134,7 +134,26 @@ data class Trait(
     val source: String = "",
     val url: String = "",
     val accessed: String = "",
-)
+    /** D-051: "" = the source speaks about people (NC State); [SCOPE_HUMANS_OR_LIVESTOCK] = USDA PLANTS Toxicity, "the
+     *  relative toxicity of the plant to either humans or livestock", which names no part and no route. */
+    val scope: String = "",
+    /** "" = the species itself; "cultivar" (named in [cultivar]) or "infraspecific" (a variety or subspecies). */
+    val level: String = "",
+    val cultivar: String = "",
+    /** false: the row flags its own species only, never relatives, the genus union or the live genus level
+     *  (USDA Slight, and cultivar-only or infraspecific-only ratings). Old catalogs: every row spreads. */
+    val propagate: Boolean = true,
+) {
+    /** A rating for people or livestock (USDA PLANTS), not a statement about people. */
+    val broadScope get() = scope == SCOPE_HUMANS_OR_LIVESTOCK
+
+    /** The row speaks about the species itself, not one cultivar or variety of it. */
+    val speciesLevel get() = level.isBlank() || level == "species"
+
+    companion object {
+        const val SCOPE_HUMANS_OR_LIVESTOCK = "humans_or_livestock"
+    }
+}
 
 @Serializable
 data class Thumb(val file: String, val by: String, val license: String, val ref: String = "")

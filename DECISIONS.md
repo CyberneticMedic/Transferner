@@ -521,3 +521,96 @@ Newest at the bottom. Format: ID · date · decision · why.
   - Two adversarial review rounds; their confirmed findings are fixed. Left as known, rare and pre-existing: a species-retry token race across a concurrent `loadModels`, and capture rules swapped mid-identification by a finished download.
 - **Not changed:** downloads still run inside the app, not in a background service. Closing the app can interrupt one (it is resumed from Setup, keeping the files already fetched). That is what happened at 21:05 and 21:13.
 - **Published 2026-11-26 22:29** on the bundle server (app.json → 0.7.2, versionCode 13, sha256 34c4d062…). Checked over the LAN and the tailnet. 0.7.1 is offered the update in-app.
+
+## D-051 Four deficits: second trait sources, false part boxes, the mosaic AP drop, downloads that survive closing the app (2026-11-30)
+- **Request:** "Correct the following or propose solutions": USDA PLANTS and Clemson as second sources; about 0.44 false boxes per photo, mostly on parts of a plant; the unexplained 0.036 mosaic AP50 drop (D-046); downloads that stop when the app is closed, and the two races D-050 left.
+- **Method:** one investigator and one adversarial reviewer per deficit, then one implementer, reviewer and fixer per stream; CPU only except the GPU runs listed below. Evidence and scripts: `$TRANSFERNER_DATA/ops/scripts/`, `results/tables/*_d051.csv`.
+- **User decisions (2026-11-30):**
+  1. USDA PLANTS ratings may raise the severity shown (Slight → low, Moderate → moderate, Severe → high), worded as USDA's rating for people or livestock, part and route not stated. "None" never makes a row or lowers anything.
+  2. Drop the separate boxes inside a frame-filling plant (rule C4a) only if val photos confirm it under criteria fixed in advance. They did not (below).
+  3. The bundle server may be restarted once for HTTP Range.
+  4. Walk-mode buzz from people-focused sources only.
+
+### Trait sources
+- **USDA PLANTS** (`data/traits_usda.py`; not copyrighted, free for any use; no robots.txt; 838 requests at ≤ 1 per 1.1 s, cached in `raw/usda_plants/`).
+  - Matched by each species' guarded USDA symbol (`growth_habit.csv`); the 120 perennials through SynonymGuard, misapplied names ('auct.', 'non') refused. A rating belongs to the taxon it names; a record naming another label species is not used.
+  - 88 rows on 82 species (51 low, 20 moderate, 17 high). Part `unspecified`, ingestion 1, `scope` humans_or_livestock, `level` species/cultivar/infraspecific, `propagate` only for species-level Moderate/Severe (31 rows). Each row cites the species' own `plant-profile/<SYMBOL>/characteristics` page (tested).
+  - USDA's field is coarse and has errors: it rates mountain laurel and nandina "None" (89 NC-toxic species are "None"), and buckwheat Severe. It covers none of the deadliest wild forbs (poison ivy, the hemlocks, jimsonweed have no characteristics record).
+- **Clemson HGIC:** no structured fields; factsheets are copyrighted, so `data/traits/clemson_curated.csv` holds facts and links, no quotes. 5 rows used (serviceberry fruit; turnip and rutabaga leaves and roots). 4 contact facts (bloodroot, Carolina jessamine and Chinese tallow sap, tallow seed) are left out: they state no severity and would replace NC State's stated one.
+- **Merge** (`traits_build`): all rows kept, the app takes the maximum severity. An edible claim on a species any source lists as toxic is shown as conditional (13 rows, 8 species; `category` keeps what the source says). Disagreements in `results/tables/trait_conflicts.csv` (USDA higher for 14 species, lower for 10). `species_flags.py` not re-run (training caps unchanged).
+- **Coverage:** species with rows 953 → 982, toxic 643 → 677; test-image share with rows 24.96% → 25.85%; top-500 regional toxic 139 → 152; bryophytes still 0 of 521.
+
+### Warning rules (app 0.7.3, mirrored in `eval/warning_flags.TraitRules`)
+- (a) Severity is the maximum over all toxic rows, USDA included (decision 1). A cultivar-only rating (Bradford pear Severe) raises its species, and the chip names the cultivar.
+- (b) Relatives, the congener union and the live genus level use only rows with `propagate`. An own milder row no longer hides a congener's spreading Moderate/Severe.
+- (c) **Carrot family, fixed (a bug since D-045):** a genus with only mildly toxic cited species of its own read lower than one with none. Daucus (wild carrot), Heracleum, Angelica and Levisticum showed "Possibly mildly toxic". Now live level = max(genus, family), and carrot-family species with rows of their own, or with only mild genus relatives, also get the family's hemlocks. Wild carrot, American wild carrot, lovage and Angelica venenosa read "relative of a poisonous species", naming poison and water hemlock. Other families unchanged.
+- (d) Walk-mode buzz (decision 4): a separate buzz level, computed like the live level but only from people-scoped rows (NC State, Clemson, hand rows). The on-screen warning still uses USDA. Buzzing genera 141 → 145 (the four carrot-family genera). 13 genera show "Possibly poisonous" but do not buzz, oaks among them.
+- (e) **Monotone gate** (`bundle.py`, runs before every build): no species' banner or chip rank, no genus' live level and no buzzing genus may fall against the published catalog. Against 0.8: 0 decreases (254 increases).
+- **Measured** (regional test, bundle 0.8 models, people-scoped truth; `results/tables/warning_flags_d051.csv`):
+
+  | | 0.7.2 + bundle 0.8 | 0.7.3 + bundle 0.9 |
+  |---|---|---|
+  | Capture: toxic photos missed / severity-serious missed | 0.100% / 0.308% | 0.097% / 0.229% |
+  | Capture: false alarms | 27.55% | 29.38% |
+  | Live row: severity-serious missed / false alarms | 1.76% / 26.93% | 1.18% / 27.29% |
+  | Walk buzz: serious missed (D-038) / false buzzes | 34.4% / 5.47% | 32.5% / 5.55% |
+
+  Buzzing on every level-2 genus would have caught 11 more severity-serious test photos at 155 more false buzzes (oaks 36).
+- **Parity:** the shared fixture `tests/fixtures/warning_parity.json` (44 species) and the full catalog give 0 mismatches between Kotlin and Python.
+
+### False boxes on plant parts
+- **Box rules re-selected on val** (`eval/box_rules.py`; val dumps of `mnv4_live_d046`, ~10 GPU min). Criteria fixed before val:
+  - (a) whole-plant hits fall ≤ 1% overall and ≤ 2% under 25% of the frame, on real photos and scenes;
+  - (b) Open Images val AP50 ≥ −0.005 and hits ≤ −1%;
+  - (c) lower bound of the whole-plant AP50 change ≥ −0.005.
+- **Result: no candidate passes; B0 stays.** C4a cuts drawn false rectangles 0.455 → 0.271 per val photo (test 0.489 → 0.306, INT8 −38%), but loses 14 of 257 whole plants under 25% of the frame on real photos and 11 of 162 in scenes. Those are separate small plants absorbed into a larger box, the plants D-046 was asked to find.
+- **App 0.7.3 makes the rule tunable:** `contain_exempt_fill`, `contain_outer_ratio`, `max_candidates`, `max_shown` in tuning.json; bundle 0.9 ships today's values (0.8, 0, 6, 3). Kotlin/Python parity: 544 cases.
+- **Training fix under test (T2, `--part-negatives R`, off by default, bit-identical at 0):**
+  - Today an anchor half inside any target box is never mined as a negative, so a leaf or flower inside a plant's box is never taught as background.
+  - With R, part-sized anchors (< R × the box) inside a whole-plant target covering ≥ 30% of the view, on non-scene real photos, become minable.
+  - A/B: two 3,000-step arms from `mnv4_live_d046` (`mnv4_live_d051_ctl`, `_pn` with R 0.3), `ops/scripts/chain_partneg_d051.sh`, started 16:35.
+  - **Pass rule, fixed before results** (pn vs ctl, val; Y2a = whole plants with 'a wildflower' counted as ambiguous):
+    - (a) Y2a hits fall ≤ 1% on the v1/rebox slice, scenes and all val real photos; ≤ 2% under 25% of the frame on all val real photos; the interval's upper end ≥ 0 under 25% on v1/rebox and scenes.
+    - (b) Open Images AP50 ≥ −0.005 and hits ≤ −1%.
+    - (c) the lower bound of the Y2a AP50 change ≥ −0.005 on each real set.
+    - (d) Y2a drawn false rectangles fall on the v1/rebox slice, interval below 0.
+    - (e) no loss in genus or pool top-1 beyond 0.3 pt, and no rise in the plant-free box rate.
+    - (f) Y2 is reported, not used.
+  - If pn passes, the full run follows (~7.4 h). Result: pending.
+
+### The mosaic AP50 drop: explained, a metric artifact
+- The 500 test mosaics are deterministic. A third of their tiles are photos with no real box, whose target is the whole hard-edged tile.
+- On untiled photos d046 draws the whole-frame box as often as d044, and better (AP50 0.608 → 0.653). With feathered pastes there is no deficit.
+- The deficit is in scoring a box bounded by hard rectangular edges. On one photo pasted as a tile on black, at a matched box budget, whole-tile recall is 0.939 for d044 and 0.654 for d046.
+- **Cause confirmed by A/B** (`chain_zoomout_d051.sh`, 2 × 3,000 steps from d044, ~65 GPU min): the real-scene stream's `RandomZoomOut` (D-046) pastes a whole photo with hard edges onto a flat fill, where only the small plants inside are targets. With it, the single-tile recall is 0.814 (reproducing the earlier A/B's 0.809); without it (`--no-scene-zoom-out`) it is 0.961.
+- On the 4-tile grids at 3,000 steps it changes nothing (0.643 vs 0.638); that part of the drop grew over the remaining 41k steps and is not further isolated.
+- Zoom-out helps small plants (solo-tile recall for plants at 5–20% of the tile 0.45 vs 0.32), and the app never sees hard edges (it squashes whole camera frames), so it stays.
+- **Decision:** mosaic AP50 is no longer quoted in comparisons or decisions. D-046's "fallback boxes, which the trainer no longer learns" was wrong: d044 already had them off for vascular photos. Note: the val mosaic slice is all ToL photos (uuid order) and test is all regional.
+- **Side fix:** `--preset d046` silently reset an explicit `--oi 0`, `--scene 0` or `--min-ratio 0` to its defaults; they now default to None. No earlier run passed a zero.
+
+### App 0.7.3 (versionCode 14): downloads in a foreground service, the D-050 races
+- **Why:** on 2026-11-26 the phone needed four runs for bundle 0.8. The download ran in the ViewModel, Android 15+ cuts the network of a backgrounded app, and each file restarted from byte 0. The phone is on API 36 (Android 16).
+- **Foreground service** (`data/Downloads.kt`, `DownloadService.kt`, `HttpFetch.kt`): type dataSync, one process-wide controller, started inside the tap. Progress notification with Cancel. POST_NOTIFICATIONS is asked for, not required. onTimeout (6 h a day) cancels cleanly. WorkManager was not used: the cached 2.9.1 lacks the dataSync-timeout fix.
+- **BundleRepository:**
+  - `.part` files resume with `Range` and are checked by size and SHA-256; a 200 or a bad prefix means one full fetch.
+  - Up to 6 files at once.
+  - Unchanged files are moved only at the commit, so the installed bundle keeps loading during an update; the D-050 move-back and repair are kept. The APK download resumes the same way.
+- **ViewModel:**
+  - The installed bundle loads whenever none is in use; progress shows in Setup, the Live pill and Settings.
+  - A download that finishes in the background loads its models at the next start.
+  - A crash flag steps the plan down only when ApplicationExitInfo blames the model.
+  - Install is disabled while a model download runs.
+- **Races** (`core/SpeciesRunner.kt`): a generation number per load, so a stale load or retry never replaces a newer model; the model, its bundle and its capture rules read once per identification; two photos fuse only over the same species list.
+- **Server** (`scripts/bundle_server.py`): HTTP/1.1 keep-alive, TCP_NODELAY, single byte ranges (206/416). Restarted 2026-11-30 15:55 after 18 h idle (decision 3); checked over the LAN and the tailnet. Old apps see the same 200 responses.
+
+### Checks and release
+- Unit tests: Kotlin 110 pass (3 opt-in skipped; 58 in 0.7.2); pytest 60 pass.
+- Staging server on 127.0.0.1:8766: app 0.7.3 downloads bundle 0.9 (Moto CPU variant, 1.2 s) and updates 0.8 → 0.9 in 0.4 s with the species model moved, not fetched (`UpgradeTest` now takes `-Ptransferner.mirrorFrom/mirrorTo`).
+- **Bundle 0.9 staged, not published** (`--no-publish --min-app 14`). Same models as 0.8; a phone on 0.8 fetches 4 files, 3.4 MB (catalog, forage, species, tuning). Goldens rewritten (0.8's in `app_golden.0.8`). App 0.7.2 refuses it until updated.
+- **APK 0.7.3** built (sha256 13226201…, same signing key).
+- **Not yet:** publishing (user's approval), the T2 result, and checks only the phone can do:
+  - Home within 1 s of the Download tap;
+  - screen off until done;
+  - swipe away and reopen mid-download (Live and Save still work);
+  - Cancel from the notification;
+  - Task Manager Stop, then resume.

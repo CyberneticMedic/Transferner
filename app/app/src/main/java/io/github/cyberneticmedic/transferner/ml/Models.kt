@@ -98,7 +98,9 @@ class LiveDetector(dir: File, val meta: DetectorMeta, runtime: Runtime, threads:
     var lastPostMs = 0f
         private set
 
-    /** Live warning flags (D-038): per detector genus, 2 = has a cited serious toxic species, 1 = only mild, 0 = none. */
+    /** Live warning flags (D-038, WarningIndex.warnLevel): per detector genus, 2 = has a cited serious toxic species,
+     *  1 = only mild, 0 = none. D-051: a carrot-family genus takes at least the family's level, so Daucus, Heracleum,
+     *  Angelica and Levisticum read 2 (and buzz in walk mode) for poison and water hemlock. */
     @Volatile var genusWarn: IntArray? = null
 
     /** Focus chip (D-037): per-genus logit bias, or null for no focus. Set from the detector thread. */
@@ -128,10 +130,11 @@ class LiveDetector(dir: File, val meta: DetectorMeta, runtime: Runtime, threads:
         val presence = topMass(frame)
         val obj = outBufs.getValue(outs.objectness.name).readAsFloat(outs.objectness)
         val reg = outBufs.getValue(outs.boxes.name).readAsFloat(outs.boxes)
-        val cands = Detections.boxes(obj, Detections.decode(reg, meta), meta, maxBoxes = 6)
+        // candidate and shown counts come from tuning.json (D-051; 0.7.2 had 6 and 3 fixed)
+        val cands = Detections.boxes(obj, Detections.decode(reg, meta), meta, maxBoxes = tuning.maxCandidates.coerceAtLeast(1))
         val best = cands.firstOrNull()?.score ?: 0f
         val organised = if (presence >= tuning.presenceBoxes) BoxRules.organize(cands, boxThr, tuning, meta.size) else emptyList()
-        val boxes = tracker.update(organised).take(3)
+        val boxes = tracker.update(organised).take(tuning.maxShown.coerceAtLeast(0))
         val (genera, fam, famP) = Detections.genera(ps, meta)
         val now = genusWarn?.takeIf { presence >= tuning.presenceWarn }?.let { gw ->
             Detections.topK(rawPs, 8).filter { gw[it] > 0 && rawPs[it] >= WarningIndex.LIVE_MIN_P }

@@ -156,6 +156,10 @@ def paste(bg: torch.Tensor, crop: torch.Tensor, x0: int, y0: int, feather: int) 
     return bg
 
 
+PN_MIN_FRAME = 0.3            # D-051 part negatives: whole-plant targets covering at least this share of the view
+NO_WHOLE = torch.zeros(0, dtype=torch.bool)
+
+
 class LiveBoxSet(Dataset):
     """The boxed stream of the D-044 recipe. Each sample is one of:
       a plant-free frame (p_neg; manifests/negatives.parquet): no boxes, so with the SSD loss's negative floor
@@ -165,15 +169,22 @@ class LiveBoxSet(Dataset):
         whole-frame target over the pasted genera (mosaics had none);
       a boxed photo as before, except that vascular full-frame fallback boxes (often wrong; audit
         detector_training-02) contribute no box loss when fallback_off holds the photo's path.
-    Returns (img, boxes, labels, soft) with soft = (genus idx[K_SOFT], weight[K_SOFT], uniform, box_loss)."""
+    Returns (img, boxes, labels, soft, (ignore boxes, negatives allowed, whole)) with soft = (genus idx[K_SOFT],
+    weight[K_SOFT], uniform, box_loss). whole (D-051 part negatives) is one bool per box, True for a whole-plant
+    target covering >= pn_min_frame of the training view on a real-photo stream photo listed in `whole` (the caller
+    lists only non-scene photos); it is empty on every other sample (composites, plant-free frames, Open Images,
+    the real-scene stream), where the SSD loss keeps today's rule."""
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
-                 p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None):
+                 p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
+                 pn_min_frame=PN_MIN_FRAME):
         self.root, self.items, self.size = root, items, size
-        self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore)
+        self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
+                           whole=whole)
+        self.pn_min_frame = pn_min_frame
         self.p_comp, self.p_neg, self.negs, self.vegs = p_comp, p_neg, negs, vegs
         self.p_oi, self.oi_items, self.p_scene, self.scene_items = p_oi, oi_items, p_scene, scene_items
-        self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=True, wb_p=wb_p, ignore=ignore)
+        self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=scene_zoom_out, wb_p=wb_p, ignore=ignore)
                       if p_scene else None)
         self.oi_tf = v2.Compose([photometric(photo), v2.RandomResizedCrop(size, scale=(0.4, 1.0), antialias=True),
                                  v2.RandomHorizontalFlip(), v2.SanitizeBoundingBoxes(min_size=2)])
@@ -255,11 +266,11 @@ class LiveBoxSet(Dataset):
         img = self._finish(img.as_subclass(torch.Tensor))
         keep = role == -1
         return (img, b[keep], torch.full((int(keep.sum()),), -1, dtype=torch.long),
-                self._soft([], [], uniform=False, box_loss=True), (b[~keep], bool(neg_ok)))
+                self._soft([], [], uniform=False, box_loss=True), (b[~keep], bool(neg_ok), NO_WHOLE))
 
     def __getitem__(self, i):
         r = float(torch.rand(()))
-        none = (torch.zeros(0, 4), True)
+        none = (torch.zeros(0, 4), True, NO_WHOLE)
         if r < self.p_neg:
             return (*self.negative(), none)
         if r < self.p_neg + self.p_comp:
@@ -268,12 +279,16 @@ class LiveBoxSet(Dataset):
             return self.openimages()
         if r < self.p_neg + self.p_comp + self.p_oi + self.p_scene:
             img, b, lab, g, ig = self.scene.sample(int(torch.randint(0, len(self.scene_items), ())))
-            return img, b, lab, self._soft([g - 1], [1.0]), (ig, True)
-        img, b, lab, g, ig = self.full.sample(i)
+            return img, b, lab, self._soft([g - 1], [1.0]), (ig, True, NO_WHOLE)
+        img, b, lab, g, ig, wh = self.full.sample_whole(i)
         off = self.items[i][0] in self.fallback_off
         if off:
             b, lab = torch.zeros(0, 4), torch.zeros(0, dtype=torch.long)
-        return img, b, lab, self._soft([g - 1], [1.0], box_loss=not off), (ig, True)
+        if off or not wh.any():
+            wh = NO_WHOLE
+        else:                                                   # large in the training view (after the crop)
+            wh = wh & ((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]) >= self.pn_min_frame * self.size * self.size)
+        return img, b, lab, self._soft([g - 1], [1.0], box_loss=not off), (ig, True, wh)
 
 
 def box_iou_1(b: torch.Tensor, others: torch.Tensor) -> torch.Tensor:
@@ -287,9 +302,9 @@ def box_iou_1(b: torch.Tensor, others: torch.Tensor) -> torch.Tensor:
 def collate_live(batch):
     imgs, boxes, labels, soft, extra = zip(*batch)
     idx, w, uni, bl = zip(*soft)
-    ign, neg_ok = zip(*extra)
+    ign, neg_ok, whole = zip(*extra)
     return (torch.stack(imgs), list(boxes), list(labels), (torch.stack(idx), torch.stack(w), torch.stack(uni), torch.stack(bl)),
-            (list(ign), list(neg_ok)))
+            (list(ign), list(neg_ok), list(whole)))
 
 
 def oi_items(root, split: str) -> list:
@@ -705,11 +720,14 @@ def main() -> None:
                          "balance 0.3, no mosaics, encounter weighting with trait genera exempt, select on pool top-1; "
                          "d046: d044 with composites 0.25, Open Images plants 0.15, real scenes 0.15, anchors from 0.1, "
                          "boxes selected on the mean of composite, scene and Open Images AP50")
-    ap.add_argument("--oi", type=float, default=0.0, help="share of boxed samples that are Open Images plant photos (D-046)")
-    ap.add_argument("--scene", type=float, default=0.0, help="share of boxed samples that are real-scene photos (D-046)")
+    # default None, not 0: --preset d046 fills these only when they are not given, so "--scene 0" turns scenes off (D-051)
+    ap.add_argument("--oi", type=float, default=None, help="share of boxed samples that are Open Images plant photos (D-046)")
+    ap.add_argument("--scene", type=float, default=None, help="share of boxed samples that are real-scene photos (D-046)")
+    ap.add_argument("--no-scene-zoom-out", action="store_true", help="real-scene stream without RandomZoomOut (D-051 "
+                    "ablation: zoom-out pastes the photo with hard edges on a flat fill, where only the small plants are targets)")
     ap.add_argument("--ignore-boxes", default="", help="boxes ignored by the SSD loss on train photos, e.g. "
                     "manifests/boxes_v3_ignore.parquet (D-046b: the box check's rejects on photos that keep other boxes)")
-    ap.add_argument("--min-ratio", type=float, default=0.0, help="smallest anchor scale (default: the init checkpoint's, else 0.2)")
+    ap.add_argument("--min-ratio", type=float, default=None, help="smallest anchor scale (default: the init checkpoint's, else 0.2)")
     ap.add_argument("--select-boxes", choices=["composite", "mean"], default="composite",
                     help="selection box term: composite AP50, or the mean of composite, scene and Open Images AP50")
     ap.add_argument("--eval-genera", default="", help="with --eval-only: a labels.json; score only photos of its genera")
@@ -717,6 +735,9 @@ def main() -> None:
     ap.add_argument("--negatives", type=float, default=0.0, help="share of boxed samples that are plant-free frames")
     ap.add_argument("--neg-floor", type=int, default=0, help="SSD loss: at least this many hard negatives per image")
     ap.add_argument("--inside-ignore", type=float, default=0.0, help="SSD loss: no negatives this much inside a GT box")
+    ap.add_argument("--part-negatives", type=float, default=0.0, help="D-051 (0 = off): inside a whole-plant target "
+                    f"(not a part prompt) covering >= {PN_MIN_FRAME * 100:.0f}%% of the view, on non-scene real-stream photos, an "
+                    "anchor smaller than this x the target's area may be mined as a negative despite --inside-ignore")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
     ap.add_argument("--photo", choices=["ssd", "jitter"], default="ssd")
     ap.add_argument("--wb", type=float, default=0.0, help="white-balance augmentation probability")
@@ -745,9 +766,12 @@ def main() -> None:
         for k, v in dict(composite=0.25, negatives=0.15, neg_floor=32, inside_ignore=0.5, fallback_box_loss="vascular_off",
                          photo="jitter", wb=0.3, mosaic=0.0, encounter_exempt_traits=True, select="pool", select_boxes="mean").items():
             setattr(args, k, v)
-        for k, v in dict(oi=0.15, scene=0.15, min_ratio=0.1).items():      # these three can be overridden
-            if not getattr(args, k):
+        for k, v in dict(oi=0.15, scene=0.15, min_ratio=0.1).items():      # these three can be overridden, also by 0
+            if getattr(args, k) is None:
                 setattr(args, k, v)
+    for k in ("oi", "scene"):
+        if getattr(args, k) is None:
+            setattr(args, k, 0.0)
     torch.manual_seed(args.seed)
     # every eval set's last partial batch is a new shape; at torch's default of 8 recompiles the train step itself
     # (train-mode BN) fell back to eager and ran out of memory (D-046 smoke test with the scene and OI yardsticks)
@@ -760,8 +784,9 @@ def main() -> None:
     init = torch.load(root / args.init, map_location="cpu")
     init_labels = root / Path(args.init).parent / "labels.json"
     init_genera = json.loads(init_labels.read_text())["genera"] if init_labels.exists() else None
+    whole_all = {} if args.part_negatives > 0 and not args.eval_only else None      # {path: whole-plant flag per box}
     genera, family_of, families, splits = load_items(root, args.boxes, init["args"].get("fallback", "keep"), 0, args.seed,
-                                                     genera=init_genera if args.eval_only else None)
+                                                     genera=init_genera if args.eval_only else None, whole=whole_all)
     if args.eval_only and args.eval_genera:
         keep = set(json.loads((root / args.eval_genera).read_text())["genera"])
         splits = {k: [it for it in v if genera[it[2][0] - 1] in keep] for k, v in splits.items()}
@@ -834,7 +859,8 @@ def main() -> None:
               f"{len(vegs_tr):,} vegetation backgrounds), fallback box loss off for {sum(it[0] in off for it in train):,} of "
               f"{len(train):,} boxed photos, photometric {args.photo}, white balance {args.wb}", flush=True)
         oi_tr = oi_items(root, "train") if args.oi else []
-        scene_tr = [it for it, f in zip(comp_items, scene_flags(comp_items)) if f] if args.scene else []
+        sflags = scene_flags(comp_items) if args.scene or args.part_negatives > 0 else None
+        scene_tr = [it for it, f in zip(comp_items, sflags) if f] if args.scene else []
         if args.oi or args.scene:
             print(f"D-046 boxed stream: Open Images plants {args.oi} ({len(oi_tr):,} photos, "
                   f"{sum(o[3] for o in oi_tr):,} with hard negatives), real scenes {args.scene} ({len(scene_tr):,} of "
@@ -847,8 +873,19 @@ def main() -> None:
             ign = {p: d[["x0", "y0", "x1", "y1"]].to_numpy(np.float32) for p, d in ib.groupby("path", sort=False)}
             print(f"D-046b ignore regions: {len(ib):,} rejected boxes on {len(ign):,} of {len(train):,} train photos "
                   f"(neither positive nor negative)", flush=True)
+        pn = None
+        if args.part_negatives > 0:
+            # D-051: real-photo stream photos that are not scenes (fallback photos are not in comp_items), with at
+            # least one whole-plant target; LiveBoxSet keeps the targets covering >= PN_MIN_FRAME of the view
+            pn = {p: whole_all[p] for (p, _, _), f in zip(comp_items, sflags) if not f and whole_all[p].any()}
+            nb_pn = sum(int(v.sum()) for v in pn.values())
+            print(f"D-051 part negatives {args.part_negatives}: {len(pn):,} of {len(comp_items):,} real-box train photos "
+                  f"(non-scene) carry {nb_pn:,} whole-plant targets; inside those covering >= {PN_MIN_FRAME:.0%} of the "
+                  f"view, anchors under {args.part_negatives} x the target's area can be mined as negatives"
+                  + ("" if args.inside_ignore > 0 else " (no effect: --inside-ignore is 0)"), flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
-                            negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign)
+                            negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
+                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()
@@ -972,14 +1009,16 @@ def main() -> None:
             nbx = len(bimgs)
             x = ((torch.cat([bimgs, ximg]).to(dev, non_blocking=True).float() / 255) - mean) / std
             box_on = genus[3].tolist() if live else [True] * nbx
-            ign, neg_ok = batch[4] if live else ([None] * nbx, [True] * nbx)
+            ign, neg_ok, whole = batch[4] if live else ([None] * nbx, [True] * nbx, [None] * nbx)
             targets = [{"boxes": b.to(dev, non_blocking=True), "labels": l.to(dev, non_blocking=True), "box_loss": bool(o),
-                        "ignore": None if g is None or not len(g) else g.to(dev, non_blocking=True), "negatives": bool(n)}
-                       for b, l, o, g, n in zip(boxes, labels, box_on, ign, neg_ok)]
+                        "ignore": None if g is None or not len(g) else g.to(dev, non_blocking=True), "negatives": bool(n),
+                        "whole": wh.to(dev, non_blocking=True) if args.part_negatives > 0 and wh is not None and wh.any() else None}
+                       for b, l, o, g, n, wh in zip(boxes, labels, box_on, ign, neg_ok, whole)]
             with amp:
                 out = forward_raw(net, x)
             l_box, l_cls = ssd_loss_batched(model, {k: out[k][:nbx] for k in ("cls_logits", "bbox_regression")}, anchors0, targets,
-                                            neg_floor=args.neg_floor, inside_ignore=args.inside_ignore)
+                                            neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
+                                            part_negatives=args.part_negatives)
             il = out["image_logits"].float()
             if live:
                 # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area;

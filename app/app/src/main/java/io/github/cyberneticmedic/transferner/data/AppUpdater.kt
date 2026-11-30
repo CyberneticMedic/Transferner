@@ -12,7 +12,6 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 
 /**
  * In-app updates from the home server (D-042). scripts/publish_apk.py writes app.json next to the APK; the app
@@ -38,32 +37,23 @@ class AppUpdater(private val ctx: Context) {
         return rel.takeIf { it.newerThan(currentVersionCode) }
     }
 
-    /** Download and verify the APK. Blocking; [onProgress] gets (done, total) bytes. */
+    /**
+     * Download and verify the APK. Blocking; [onProgress] gets (done, total) bytes. An interrupted download keeps
+     * its .part and resumes it with a Range request next time (D-051; a server without Range sends it whole).
+     */
     fun download(server: String, rel: AppRelease, onProgress: (Long, Long) -> Unit): File {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.filter { it.name != rel.apk }?.forEach { it.delete() }
+        dir.listFiles()?.filter { it.name != rel.apk && it.name != rel.apk + ".part" }?.forEach { it.delete() }
         val dst = File(dir, rel.apk)
         if (dst.length() == rel.bytes && sha256(dst) == rel.sha256) return dst
         val part = File(dir, rel.apk + ".part")
-        val md = MessageDigest.getInstance("SHA-256")
-        val c = URL(base(server) + rel.apk).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000; c.readTimeout = 60_000
-        if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} for ${rel.apk}")
         var done = 0L
-        c.inputStream.use { inp ->
-            part.outputStream().use { out ->
-                val buf = ByteArray(1 shl 16)
-                var last = 0L
-                while (true) {
-                    val n = inp.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n); md.update(buf, 0, n); done += n
-                    if (done - last > (1 shl 19)) { onProgress(done, rel.bytes); last = done }
-                }
-            }
+        var last = 0L
+        HttpFetch.fetch(base(server) + rel.apk, part, rel.bytes, rel.sha256) { n ->
+            done += n
+            if (done - last > (1 shl 19)) { onProgress(done.coerceIn(0, rel.bytes), rel.bytes); last = done }
         }
-        val got = md.digest().joinToString("") { "%02x".format(it) }
-        if (got != rel.sha256) { part.delete(); throw IOException("checksum mismatch for ${rel.apk}") }
+        if (dst.exists()) dst.delete()
         if (!part.renameTo(dst)) throw IOException("could not store ${rel.apk}")
         onProgress(rel.bytes, rel.bytes)
         return dst
@@ -80,9 +70,5 @@ class AppUpdater(private val ctx: Context) {
             .setDataAndType(FileProvider.getUriForFile(ctx, ctx.packageName + ".files", apk), "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { inp -> val b = ByteArray(1 shl 16); while (true) { val n = inp.read(b); if (n < 0) break; md.update(b, 0, n) } }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun sha256(f: File): String = HttpFetch.sha256(f)
 }

@@ -35,8 +35,15 @@ def load(path: str) -> dict:
 def match50(d: dict) -> tuple[np.ndarray, np.ndarray]:
     """Per detection: matched a target at IoU >= 0.5 (coco_map's rule: per photo, by score, the unmatched target
     with the highest IoU), and the largest fraction of it inside any target of its photo."""
+    tp, ioa, _ = match50_targets(d)
+    return tp, ioa
+
+
+def match50_targets(d: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """match50, plus the index (into gt_img) of the target each detection matched (-1 if none), so hits can be
+    split by target (D-051: whole plants by size)."""
     di, ds, db, gi, gb = d["img"], d["score"], d["box"], d["gt_img"], d["gt_box"]
-    tp, ioa = np.zeros(len(di), bool), np.zeros(len(di))
+    tp, ioa, gt_of = np.zeros(len(di), bool), np.zeros(len(di)), np.full(len(di), -1)
     order = np.lexsort((-ds, di))
     d_imgs, d_start = np.unique(di[order], return_index=True)
     d_end = np.append(d_start[1:], len(order))
@@ -59,7 +66,26 @@ def match50(d: dict) -> tuple[np.ndarray, np.ndarray]:
             if row[j] >= 0.5:
                 used[j] = True
                 tp[k_[k]] = True
-    return tp, ioa
+                gt_of[k_[k]] = g[j]
+    return tp, ioa, gt_of
+
+
+def iter_photo_weights(n_img: int, n_boot: int, rng: np.random.Generator):
+    """Bootstrap photo counts, one resample at a time: each draws n_img photos with replacement. Two rules or
+    checkpoints scored with the same resamples are paired. Memory is one row (n_img floats), so the CLI stays
+    small on a full val dump (52K photos x 2,000 resamples would be 0.84 GB as a matrix)."""
+    p = np.full(n_img, 1 / n_img)
+    for _ in range(n_boot):
+        yield rng.multinomial(n_img, p).astype(float)
+
+
+def photo_weights(n_img: int, n_boot: int, rng: np.random.Generator) -> np.ndarray:
+    """The same resamples as iter_photo_weights (same RNG order), as an (n_boot, n_img) matrix for W @ d
+    (eval/box_rules: about 0.18 GB for the 11,487-photo val slice at 2,000 resamples)."""
+    W = np.empty((n_boot, n_img))
+    for r, w in enumerate(iter_photo_weights(n_img, n_boot, rng)):
+        W[r] = w
+    return W
 
 
 def ap50(img: np.ndarray, tp: np.ndarray, gt_img: np.ndarray, w: np.ndarray) -> float:
@@ -95,10 +121,8 @@ def main() -> None:
             assert abs(full - ref) < 1e-6, f"{key}: weighted AP50 {full:.6f} != coco_map {ref:.6f}"
             prep.append((d["img"][srt], tp[srt], full, tp, ioa))
         (ia, ta, fa, _, _), (ib, tb, fb, _, _) = prep
-        diff = np.empty(args.n_boot)
-        for r in range(args.n_boot):
-            w = rng.multinomial(n_img, np.full(n_img, 1 / n_img)).astype(float)
-            diff[r] = ap50(ib, tb, b["gt_img"], w) - ap50(ia, ta, a["gt_img"], w)
+        diff = np.fromiter((ap50(ib, tb, b["gt_img"], w) - ap50(ia, ta, a["gt_img"], w)
+                            for w in iter_photo_weights(n_img, args.n_boot, rng)), float, count=args.n_boot)
         lo, hi = np.percentile(diff, [2.5, 97.5])
         print(f"{key:26s} photos {n_img:5,d} targets {len(a['gt_img']):6,d}  AP50 A {fa:.4f} B {fb:.4f}  B-A {fb - fa:+.4f} "
               f"95% CI [{lo:+.4f}, {hi:+.4f}]  P(B>A) {np.mean(diff > 0):.3f}")

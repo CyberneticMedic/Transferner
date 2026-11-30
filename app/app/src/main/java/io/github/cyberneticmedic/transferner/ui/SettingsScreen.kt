@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cyberneticmedic.transferner.data.DownloadController
 import io.github.cyberneticmedic.transferner.data.Servers
 import io.github.cyberneticmedic.transferner.R
 import io.github.cyberneticmedic.transferner.core.Runtime
@@ -179,6 +180,8 @@ private fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
 private fun UpdatesCard(vm: AppViewModel) {
     val upd by vm.appUpdate.collectAsState()
     val bundleNew by vm.bundleUpdate.collectAsState()
+    val dl by vm.download.collectAsState()
+    val modelsDownloading = dl is DownloadController.State.Running
     val ctx = androidx.compose.ui.platform.LocalContext.current
     SectionLabel("Updates")
     Card {
@@ -201,17 +204,33 @@ private fun UpdatesCard(vm: AppViewModel) {
                     modifier = Modifier.fillMaxWidth(), color = C.green)
             }
             is UpdateState.Ready -> {
-                androidx.compose.material3.Button(onClick = { vm.installIntent()?.let { ctx.startActivity(it) } }, shape = RoundedCornerShape(10.dp),
+                // installing replaces the app and stops its process, model download included (D-051)
+                androidx.compose.material3.Button(onClick = { vm.installIntent()?.let { ctx.startActivity(it) } }, enabled = !modelsDownloading,
+                    shape = RoundedCornerShape(10.dp),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = C.green)) { Text("Install ${u.release.versionName}") }
-                Text(if (vm.updater.canInstall()) "Android shows its installer; your settings, models and log are kept."
-                     else "Android first asks to allow installs from Transferner. Allow it, come back, and tap Install again.",
-                    fontSize = 12.5.sp, color = C.muted, lineHeight = 17.sp)
+                Text(when {
+                        modelsDownloading -> "Install after the model download: installing now would stop it."
+                        vm.updater.canInstall() -> "Android shows its installer; your settings, models and log are kept."
+                        else -> "Android first asks to allow installs from Transferner. Allow it, come back, and tap Install again."
+                    },
+                    fontSize = 12.5.sp, color = if (modelsDownloading) C.caution else C.muted, lineHeight = 17.sp)
             }
         }
-        bundleNew?.let { v ->
-            Text("New models available (bundle $v). Only changed files are downloaded.", fontSize = 13.sp, color = C.ink2)
-            androidx.compose.material3.Button(onClick = { vm.go(Screen.SETUP) }, shape = RoundedCornerShape(10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = C.green)) { Text("Get new models") }
+        when (val d = dl) {
+            is DownloadController.State.Running -> {
+                val p = d.p
+                Text(p?.let { "Downloading models: %.0f of %.0f MB".format(it.doneBytes / 1048576.0, it.totalBytes / 1048576.0) }
+                    ?: "Downloading models: connecting…", fontSize = 13.sp, color = C.ink2)
+                if (p == null || p.totalBytes == 0L) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = C.green)
+                else androidx.compose.material3.LinearProgressIndicator(progress = { p.doneBytes.toFloat() / p.totalBytes },
+                    modifier = Modifier.fillMaxWidth(), color = C.green)
+                OutlinedButton(onClick = { vm.cancelDownload() }, shape = RoundedCornerShape(10.dp)) { Text("Cancel download", color = C.caution) }
+            }
+            else -> bundleNew?.let { v ->
+                Text("New models available (bundle $v). Only changed files are downloaded.", fontSize = 13.sp, color = C.ink2)
+                androidx.compose.material3.Button(onClick = { vm.go(Screen.SETUP) }, shape = RoundedCornerShape(10.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = C.green)) { Text("Get new models") }
+            }
         }
         OutlinedButton(onClick = { vm.checkUpdates() }, shape = RoundedCornerShape(10.dp)) { Text("Check for updates", color = C.green) }
     }

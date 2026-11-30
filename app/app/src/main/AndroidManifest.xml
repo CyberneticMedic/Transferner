@@ -9,6 +9,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- walk mode (D-044): a double buzz for a confirmed forage alert, a long one for a poisonous genus -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- model downloads run in a dataSync foreground service, so leaving the app does not stop them (D-051).
+         Some of these also arrive through LiteRT's asset-delivery library; they are declared here for this app's own use.
+         POST_NOTIFICATIONS shows its progress notification (Android 13+); the download runs without it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="false"
@@ -30,6 +37,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".data.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

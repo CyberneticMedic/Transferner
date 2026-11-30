@@ -156,6 +156,33 @@ def paste(bg: torch.Tensor, crop: torch.Tensor, x0: int, y0: int, feather: int) 
     return bg
 
 
+class ClutterZoomOut:
+    """D-051: RandomZoomOut onto clutter instead of a flat fill. With probability p the photo is shrunk to 1/s of a
+    canvas s x its size (s ~ U(1, 3), RandomZoomOut's side_range) and pasted, feathered, at a random place on a real
+    vegetation scene (the composites' backgrounds), so no hard rectangular edge marks where the photo is. Its
+    targets and ignore boxes move with it."""
+
+    def __init__(self, root, vegs, p: float = 0.3, side=(1.0, 3.0)):
+        self.root, self.vegs, self.p, self.side = root, list(vegs), p, side
+
+    def __call__(self, img: torch.Tensor, px: torch.Tensor):
+        if not self.vegs or float(torch.rand(())) >= self.p:
+            return img, px
+        _, h, w = img.shape
+        s = float(torch.empty(()).uniform_(*self.side))
+        H, W = int(round(h * s)), int(round(w * s))
+        if H <= h or W <= w:
+            return img, px
+        bgp = self.vegs[int(torch.randint(0, len(self.vegs), ()))]
+        bg = decode_image(str(self.root / bgp), mode=ImageReadMode.RGB)
+        bg = v2.RandomResizedCrop((H, W), scale=(0.35, 1.0), antialias=True)(bg)
+        if float(torch.rand(())) < 0.5:
+            bg = bg.flip(-1)
+        x0, y0 = int(torch.randint(0, W - w + 1, ())), int(torch.randint(0, H - h + 1, ()))
+        out = paste(bg.clone(), img, x0, y0, int(torch.randint(4, 17, ())))
+        return out, px + torch.tensor([x0, y0, x0, y0], dtype=px.dtype)
+
+
 PN_MIN_FRAME = 0.3            # D-051 part negatives: whole-plant targets covering at least this share of the view
 NO_WHOLE = torch.zeros(0, dtype=torch.bool)
 
@@ -177,15 +204,16 @@ class LiveBoxSet(Dataset):
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
                  p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
-                 pn_min_frame=PN_MIN_FRAME):
+                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat"):
         self.root, self.items, self.size = root, items, size
         self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
                            whole=whole)
         self.pn_min_frame = pn_min_frame
         self.p_comp, self.p_neg, self.negs, self.vegs = p_comp, p_neg, negs, vegs
         self.p_oi, self.oi_items, self.p_scene, self.scene_items = p_oi, oi_items, p_scene, scene_items
-        self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=scene_zoom_out, wb_p=wb_p, ignore=ignore)
-                      if p_scene else None)
+        zoom_fn = ClutterZoomOut(root, vegs) if scene_zoom_out and scene_zoom_fill == "clutter" else None
+        self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=scene_zoom_out, wb_p=wb_p, ignore=ignore,
+                             zoom_fn=zoom_fn) if p_scene else None)
         self.oi_tf = v2.Compose([photometric(photo), v2.RandomResizedCrop(size, scale=(0.4, 1.0), antialias=True),
                                  v2.RandomHorizontalFlip(), v2.SanitizeBoundingBoxes(min_size=2)])
         self.fallback_off, self.comp_items = fallback_off, comp_items
@@ -723,6 +751,8 @@ def main() -> None:
     # default None, not 0: --preset d046 fills these only when they are not given, so "--scene 0" turns scenes off (D-051)
     ap.add_argument("--oi", type=float, default=None, help="share of boxed samples that are Open Images plant photos (D-046)")
     ap.add_argument("--scene", type=float, default=None, help="share of boxed samples that are real-scene photos (D-046)")
+    ap.add_argument("--scene-zoom-fill", choices=["flat", "clutter"], default="flat", help="real-scene zoom-out canvas: "
+                    "flat grey (D-046) or a real vegetation scene with the photo feathered in (D-051, ClutterZoomOut)")
     ap.add_argument("--no-scene-zoom-out", action="store_true", help="real-scene stream without RandomZoomOut (D-051 "
                     "ablation: zoom-out pastes the photo with hard edges on a flat fill, where only the small plants are targets)")
     ap.add_argument("--ignore-boxes", default="", help="boxes ignored by the SSD loss on train photos, e.g. "
@@ -885,7 +915,7 @@ def main() -> None:
                   + ("" if args.inside_ignore > 0 else " (no effect: --inside-ignore is 0)"), flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
-                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn)
+                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()

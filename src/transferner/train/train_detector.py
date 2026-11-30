@@ -456,12 +456,18 @@ WHOLE_BIT = 1 << 24          # a label bit marking a whole-plant target while it
 
 class BoxSet(Dataset):
     def __init__(self, root, items: list, size: int, train: bool, low_light_p: float = 0.0, photo: str = "ssd",
-                 zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None, whole: dict | None = None):
+                 zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None, whole: dict | None = None,
+                 zoom_fn=None):
         """ignore: {path: frac boxes} that are neither positive nor negative for the SSD loss (D-046b: boxes the
         BioCLIP check rejected on photos that keep others); they ride through the same crop as the targets.
         whole: {path: bool per target box (as in items)}, True for a whole-plant target (load_items(whole=...));
-        sample_whole() returns the flags of the boxes that survive the crop (D-051 part negatives)."""
+        sample_whole() returns the flags of the boxes that survive the crop (D-051 part negatives).
+        zoom_fn: (uint8 image, pixel xyxy boxes) -> (image, boxes), a zoom-out of train views that replaces
+        RandomZoomOut's flat fill (D-051: the flat fill's hard edges taught the model not to box a hard-edged photo)."""
         self.root, self.items, self.size, self.train, self.low_light_p = root, items, size, train, low_light_p
+        self.zoom_fn = zoom_fn if train else None
+        if self.zoom_fn is not None:
+            zoom_out = False
         self.wb_p, self.ignore, self.whole = wb_p, ignore or {}, whole or {}
         if train:
             self.tf = v2.Compose([
@@ -502,8 +508,11 @@ class BoxSet(Dataset):
             lab_t = lab
         allf = np.concatenate([frac, ig]).astype(np.float32) if n_ig else frac
         alll = np.concatenate([lab_t, np.zeros(n_ig, lab.dtype)]) if n_ig else lab_t    # 0 marks an ignore box
-        boxes = tv_tensors.BoundingBoxes(torch.tensor(allf) * torch.tensor([w, h, w, h]), format="XYXY",
-                                         canvas_size=(h, w))
+        px = torch.tensor(allf) * torch.tensor([w, h, w, h])
+        if self.zoom_fn is not None:
+            img, px = self.zoom_fn(img, px)
+            h, w = img.shape[-2:]
+        boxes = tv_tensors.BoundingBoxes(px, format="XYXY", canvas_size=(h, w))
         img, tgt = self.tf(tv_tensors.Image(img), {"boxes": boxes, "labels": torch.as_tensor(alll)})
         img = img.as_subclass(torch.Tensor)
         if self.train:

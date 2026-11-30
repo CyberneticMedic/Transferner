@@ -45,6 +45,7 @@ import io.github.cyberneticmedic.transferner.R
 import io.github.cyberneticmedic.transferner.core.Species
 import io.github.cyberneticmedic.transferner.core.Trait
 import io.github.cyberneticmedic.transferner.core.TraitSummary
+import io.github.cyberneticmedic.transferner.core.lowerFirst
 
 private val ALL_PARTS = listOf("leaf", "flower", "fruit", "seed", "root", "stem", "bark", "sap")
 
@@ -104,7 +105,10 @@ fun SpeciesScreen(vm: AppViewModel) {
                                 }
                                 Text(t.detail.replaceFirstChar { it.uppercase() } + ".", color = C.caution, fontSize = 13.sp, lineHeight = 18.sp)
                                 Text(if (t.contactToxic) "Skin contact: listed as harmful." else "Skin contact: no listing.", color = C.caution, fontSize = 13.sp)
-                                Text("Severity is the source's rating (NC State: low, medium, high).", color = C.caution, fontSize = 12.sp)
+                                // D-051: each source's own scale; USDA rates people or livestock
+                                val scales = listOfNotNull(if (t.humanToxic) "NC State: low, medium, high" else null,
+                                    if (t.broad.isNotEmpty()) "USDA PLANTS: slight, moderate, severe for people or livestock, shown as low, moderate, high" else null)
+                                Text("Severity is the source's rating (${scales.joinToString("; ")}).", color = C.caution, fontSize = 12.sp)
                             }
                         }
                         // genus union (audit capture_lookalike_resolution-3): toxic parts cited for congeners only
@@ -114,8 +118,8 @@ fun SpeciesScreen(vm: AppViewModel) {
                                     Glyph(R.drawable.ic_warning, null, C.caution)
                                     Text(cg.line, color = C.caution, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                                Text("The source lists these parts as toxic for other species of the same genus. This species' own listing does not cover them, which does not mean they are safe. Treat them with the same care.",
-                                    color = C.caution, fontSize = 13.sp, lineHeight = 18.sp)
+                                // D-051: names USDA's people-or-livestock scope when a USDA rating contributes
+                                Text(cg.note, color = C.caution, fontSize = 13.sp, lineHeight = 18.sp)
                                 cg.species.take(6).forEach { rs ->
                                     Text("${rs.displayName} (${rs.name})", color = C.caution, fontSize = 13.sp,
                                         textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { vm.openSpecies(rs) })
@@ -128,10 +132,10 @@ fun SpeciesScreen(vm: AppViewModel) {
                                     Glyph(R.drawable.ic_warning, null, C.caution)
                                     Text(t.chip, color = C.caution, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                                Text("No cited source covers this species, but these species of the same genus are listed as toxic. Treat it with the same care until you know more.",
+                                Text("No cited source covers this species, but these species of the same ${t.relativeLevel} are listed as toxic. Treat it with the same care until you know more.",
                                     color = C.caution, fontSize = 13.sp, lineHeight = 18.sp)
                                 t.relatives.take(6).forEach { (rs, rt) ->
-                                    Text("${rs.displayName} (${rs.name}): ${rt.chip.lowercase()}", color = C.caution, fontSize = 13.sp,
+                                    Text("${rs.displayName} (${rs.name}): ${rt.chip.lowerFirst()}", color = C.caution, fontSize = 13.sp,
                                         textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { vm.openSpecies(rs) })
                                 }
                             }
@@ -199,11 +203,18 @@ fun SpeciesScreen(vm: AppViewModel) {
 @Composable
 private fun TraitCard(rows: List<Trait>) {
     val r = rows.first()
-    val parts = rows.map { it.part }.distinct().joinToString(", ").replaceFirstChar { it.uppercase() }
+    // D-051: a USDA rating covers people or livestock and names no part or route
+    val broad = r.category == "toxic" && r.broadScope
+    val parts = if (broad) when (r.level) {
+        "cultivar" -> "Cultivar ${if (r.cultivar.isBlank()) "" else "'${r.cultivar}' "}· part not stated"
+        "infraspecific" -> "A variety or subspecies · part not stated"
+        else -> "Part not stated"
+    } else rows.map { it.part }.distinct().joinToString(", ").replaceFirstChar { it.uppercase() }
     val (label, kind) = when (r.category) {
         "edible" -> "Edible · cited" to io.github.cyberneticmedic.transferner.core.ChipKind.EDIBLE
         "conditional" -> "Edible only with conditions" to io.github.cyberneticmedic.transferner.core.ChipKind.CAUTION
-        else -> ((if (r.contactToxic == 1) "Toxic to touch and eat" else "Toxic if eaten") + (if (r.severity.isNotBlank()) " · ${r.severity}" else "")) to
+        else -> ((if (broad) "Toxic to people or livestock" else if (r.contactToxic == 1) "Toxic to touch and eat" else "Toxic if eaten") +
+            (if (r.severity.isNotBlank()) " · ${r.severity}" else "")) to
             io.github.cyberneticmedic.transferner.core.ChipKind.CAUTION
     }
     Column(Modifier.fillMaxWidth().background(C.card, RoundedCornerShape(12.dp)).border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(14.dp),

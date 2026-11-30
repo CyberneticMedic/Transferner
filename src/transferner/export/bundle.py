@@ -44,6 +44,9 @@ from PIL import Image, ImageOps
 
 from ..utils.config import data_root
 
+# D-051 (d): the first app versionCode that implements the D-051 trait rules (app 0.7.3; 0.7.2 is 13). A bundle whose
+# min_app is below it also reaches phones running app 0.7.2's rules, so the old_app comparison is enforced for it.
+D051_APP_VERSION_CODE = 14
 THUMB_LICENSES = ("cc-0-1.0", "cc-by-4.0")
 LICENSE_NAMES = {"cc-0-1.0": "CC0 1.0", "cc-by-4.0": "CC BY 4.0"}
 CLIP_MEAN = [0.48145466, 0.4578275, 0.40821073]      # open_clip_config.json of imageomics/bioclip-2.5-vith14
@@ -96,6 +99,155 @@ def tflite_io(path: Path) -> dict:
     return {"signature": key, "inputs": {n: q(d) for n, d in ins.items()}, "outputs": {n: q(d) for n, d in outs.items()}}
 
 
+def _str(v) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def trait_entry(t) -> dict:
+    """One species_traits.csv row (itertuples) -> a catalog.json trait object. D-051 adds scope ('' = the source
+    speaks about people, humans_or_livestock = USDA PLANTS), level ('' species, cultivar, infraspecific), cultivar and
+    propagate (False: flags its own species only); older apps ignore them (BundleModels ignoreUnknownKeys)."""
+    n = parse_notes(t.notes)
+    prop = getattr(t, "propagate", True)
+    # the category the app is given: traits_build's category_effective (an edible claim on a species another cited
+    # source lists as toxic is conditional) where the table has it; the cited category stays in the CSV
+    eff = getattr(t, "category_effective", "")
+    return {
+        "part": t.part, "category": eff if isinstance(eff, str) and eff else t.category, "contact_toxic": int(t.contact_toxic),
+        "ingestion_toxic": int(t.ingestion_toxic),
+        "severity": _str(t.ingestion_severity),
+        "conditions": _str(t.conditions),
+        "toxic_principle": n["toxic_principle"], "symptoms": n["symptoms"], "genus_level": n["genus_level"],
+        "remarks": n["remarks"], "source": t.source_name, "url": t.source_url, "accessed": t.accessed,
+        "scope": _str(getattr(t, "scope", "")), "level": _str(getattr(t, "level", "")),
+        "cultivar": _str(getattr(t, "cultivar", "")),
+        "propagate": prop if isinstance(prop, bool) else str(prop).strip().lower() not in ("false", "0")}
+
+
+def catalog_species(root: Path, repo: Path, traits_csv: Path | None = None) -> list[dict]:
+    """The catalog's species entries without thumbnails (names, genus, family, look-alike groups, trait rows):
+    what the monotone check compares, and what catalog() writes."""
+    sp = pd.read_parquet(root / "manifests/species.parquet").sort_values("class_idx").reset_index(drop=True)
+    tr = pd.read_csv(traits_csv or repo / "data/traits/species_traits.csv")
+    la = pd.read_csv(repo / "data/traits/lookalike_groups.csv")
+    groups = la.groupby("scientific_name").group_id.apply(list).to_dict()
+    traits = {n: g for n, g in tr.groupby("scientific_name")}
+    return [{"i": int(r.class_idx), "name": r.scientific_name,
+             "common": r.common_name if isinstance(r.common_name, str) else "",
+             "genus": r.genus, "family": r.family, "lookalike_groups": groups.get(r.scientific_name, []),
+             "traits": [trait_entry(t) for t in traits.get(r.scientific_name, pd.DataFrame()).itertuples()],
+             "thumb": None} for r in sp.itertuples()]
+
+
+def catalog_predates_d051(species: list[dict]) -> bool:
+    """True when no trait row of a catalog (species_from_catalog) carries D-051 data: no scope (USDA PLANTS), level,
+    cultivar or propagate False. On such a catalog 0.7.2's rules and the D-051 rules differ only by the carrot-family
+    rules, which only add caution; bundle 0.8 and every older bundle are such catalogs."""
+    return not any(t["scope"] or t["level"] or t["cultivar"] or not t["propagate"] for s in species for t in s["traits"])
+
+
+def monotone_check(old: dict, new: dict, out_dir: Path | None = None, genera: list[tuple[str, str]] | None = None) -> dict:
+    """D-051 (d): no species' banner rank or chip rank and no genus' live warning level may fall between an installed
+    catalog (old) and a new one, and no genus may stop buzzing in walk mode (kind 'buzz': 1 when the genus' buzz level
+    is 2; app 0.7.2 buzzes for its live level-2 genera, the D-051 rules for buzz level 2 from the human-scoped rows,
+    user decision 4). Compared two ways, both must hold:
+      same_rules   the D-051 rules on both catalogs (what the data change does);
+      as_shipped   app 0.7.2's rules on the old catalog (what the phone shows today) against the D-051 rules on the
+                   new one (what it shows after updating app and bundle), when the old catalog predates D-051
+                   (catalog_predates_d051). On a catalog with D-051 rows the old side takes the D-051 rules too (it
+                   then equals same_rules): 0.7.2's rules would count the rows D-051 keeps off relatives and off the
+                   buzz on purpose (rules (b), user decision 4), so a bundle rebuilt from the same table would fail
+                   on decreases no data can clear. Phones still on 0.7.2 stay covered: by old_app while the bundle
+                   lets them install it, and through the chain (the first D-051 bundle passed as_shipped against
+                   its pre-D-051 predecessor, and every later one same_rules); pass a pre-D-051 catalog in
+                   --monotone-against to check that transition directly.
+    Also old_app (0.7.2's rules on both: a phone that takes the bundle but not the app), enforced only when the
+    bundle's min_app lets such a phone install it (monotone_enforced). main() compares against the published
+    catalog by default (published_catalog), never a fixed version.
+    Writes monotone_<comparison>.csv (every change, up and down) to out_dir. Returns per comparison the counts."""
+    from ..eval.warning_flags import TraitRules, species_from_catalog
+    so, sn = species_from_catalog(old), species_from_catalog(new)
+    assert [(s["i"], s["name"]) for s in so] == [(s["i"], s["name"]) for s in sn], "catalogs list different species"
+    pairs = genera or sorted({(s["genus"], s["family"]) for s in so + sn})
+    R = {("old", r): TraitRules(so, r) for r in ("app072", "d051")}
+    R.update({("new", r): TraitRules(sn, r) for r in ("app072", "d051")})
+    shipped = "app072" if catalog_predates_d051(so) else "d051"
+    comps = {"same_rules": (("old", "d051"), ("new", "d051")), "as_shipped": (("old", shipped), ("new", "d051")),
+             "old_app": (("old", "app072"), ("new", "app072"))}
+    res = {}
+    for name, (a, b) in comps.items():
+        A, B = R[a], R[b]
+        rows = []
+        for s, x, y in zip(sn, A.summaries, B.summaries):
+            for what, u, v in (("banner_rank", x.banner_rank, y.banner_rank), ("chip_rank", x.chip_rank, y.chip_rank)):
+                if u != v:
+                    rows.append({"kind": what, "i": s["i"], "name": s["name"], "genus": s["genus"], "family": s["family"],
+                                 "old": u, "new": v, "change": "up" if v > u else "DOWN"})
+        la, lb = A.genus_levels(pairs), B.genus_levels(pairs)
+        ba = {k: int(v == 2) for k, v in A.buzz_levels(pairs).items()}
+        bb = {k: int(v == 2) for k, v in B.buzz_levels(pairs).items()}
+        for what, xa, xb in (("live_level", la, lb), ("buzz", ba, bb)):
+            for k in xa:
+                if xa[k] != xb[k]:
+                    g, f = k.split("|")
+                    rows.append({"kind": what, "i": -1, "name": "", "genus": g, "family": f, "old": xa[k],
+                                 "new": xb[k], "change": "up" if xb[k] > xa[k] else "DOWN"})
+        df = pd.DataFrame(rows, columns=["kind", "i", "name", "genus", "family", "old", "new", "change"])
+        if out_dir is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            df.to_csv(out_dir / f"monotone_{name}.csv", index=False)
+        res[name] = {"up": int((df.change == "up").sum()), "down": int((df.change == "DOWN").sum()),
+                     "by_kind": df.groupby(["kind", "change"]).size().to_dict(), "down_rows": df[df.change == "DOWN"],
+                     "buzz_old": sum(ba.values()), "buzz_new": sum(bb.values()), "old_rules": a[1]}
+        print(f"monotone {name} (old catalog under {a[1]}): {res[name]['up']} increases, {res[name]['down']} decreases "
+              f"{ {f'{k[0]} {k[1]}': v for k, v in res[name]['by_kind'].items()} }; walk-buzz genera "
+              f"{res[name]['buzz_old']} -> {res[name]['buzz_new']}", flush=True)
+    return res
+
+
+def monotone_enforced(min_app: int) -> tuple[str, ...]:
+    """The comparisons a bundle must pass: same_rules and as_shipped always; old_app (0.7.2's rules on both catalogs)
+    too when the bundle's min_app lets phones without the D-051 rules install it."""
+    return ("same_rules", "as_shipped") + (("old_app",) if min_app < D051_APP_VERSION_CODE else ())
+
+
+def published_catalog(root: Path) -> Path | None:
+    """The catalog of the bundle latest.json names: what phones have installed, so what a new bundle must not weaken
+    (a fixed version would let a rebuild that loses rows pass once a newer bundle is out). None when nothing is
+    published yet; an error when latest.json names a version without a catalog."""
+    lj = root / "bundle/latest.json"
+    if not lj.exists():
+        return None
+    v = json.loads(lj.read_text())["version"]
+    p = root / "bundle" / v / "catalog.json"
+    if not p.exists():
+        raise SystemExit(f"{lj} names bundle {v}, which has no catalog.json: cannot run the D-051 monotone check")
+    return p
+
+
+def monotone_baselines(root: Path, spec: str) -> list[Path]:
+    """--monotone-against: comma list of 'published' (published_catalog) and catalog paths (relative to
+    $TRANSFERNER_DATA or absolute); '' checks nothing."""
+    out = []
+    for x in [x.strip() for x in spec.split(",") if x.strip()]:
+        if x == "published":
+            p = published_catalog(root)
+            if p is None:
+                print("monotone: no bundle published yet (no latest.json): nothing to compare against", flush=True)
+                continue
+        else:
+            p = Path(x) if Path(x).is_absolute() else root / x
+        out.append(p)
+    return list(dict.fromkeys(out))
+
+
+def assert_monotone(res: dict, enforce=("same_rules", "as_shipped")) -> None:
+    bad = {k: res[k]["down_rows"] for k in enforce if res[k]["down"]}
+    if bad:
+        msg = "; ".join(f"{k}: {len(v)} decreases, e.g. {v.head(5).to_dict('records')}" for k, v in bad.items())
+        raise SystemExit(f"monotone check failed (D-051 (d): a warning would weaken): {msg}")
+
+
 def catalog(root: Path, out: Path, repo: Path, thumb_px: int) -> list[dict]:
     sp = pd.read_parquet(root / "manifests/species.parquet").sort_values("class_idx").reset_index(drop=True)
     tr = pd.read_csv(repo / "data/traits/species_traits.csv")
@@ -119,15 +271,7 @@ def catalog(root: Path, out: Path, repo: Path, thumb_px: int) -> list[dict]:
              "common": r.common_name if isinstance(r.common_name, str) else "",
              "genus": r.genus, "family": r.family, "lookalike_groups": groups.get(r.scientific_name, []),
              "traits": [], "thumb": None}
-        for t in traits.get(r.scientific_name, pd.DataFrame()).itertuples():
-            n = parse_notes(t.notes)
-            e["traits"].append({
-                "part": t.part, "category": t.category, "contact_toxic": int(t.contact_toxic),
-                "ingestion_toxic": int(t.ingestion_toxic),
-                "severity": t.ingestion_severity if isinstance(t.ingestion_severity, str) else "",
-                "conditions": t.conditions if isinstance(t.conditions, str) else "",
-                "toxic_principle": n["toxic_principle"], "symptoms": n["symptoms"], "genus_level": n["genus_level"],
-                "remarks": n["remarks"], "source": t.source_name, "url": t.source_url, "accessed": t.accessed})
+        e["traits"] = [trait_entry(t) for t in traits.get(r.scientific_name, pd.DataFrame()).itertuples()]
         if r.class_idx in im.index:
             m = im.loc[r.class_idx]
             f = f"thumbs/{int(r.class_idx)}.jpg"
@@ -264,7 +408,7 @@ def forage(root: Path, repo: Path, genera: list[str]) -> dict:
     tally = pd.Series([o["tier"] for o in out]).value_counts().to_dict()
     print(f"forage: {len(out)} genera {tally}", flush=True)
     return {"genera": sorted(out, key=lambda o: o["genus"]), "source": "data/traits/species_traits.csv (NC State Extension "
-            "Plant Toolbox), regional GBIF sightings, data/forage/default_tiers.csv"}
+            "Plant Toolbox, USDA PLANTS, Clemson HGIC), regional GBIF sightings, data/forage/default_tiers.csv"}
 
 
 def tuning(det_dir: Path) -> dict:
@@ -273,7 +417,9 @@ def tuning(det_dir: Path) -> dict:
     t = {"presence_boxes": 0.0, "presence_warn": 0.0, "secondary_offset": 0.15, "secondary_floor": 0.4, "containment": 0.8,
          "label_tau_s": 0.56, "warn_hold_frames": 4, "walk_fps": 4, "alert_tau_s": 1.0, "alert_enter": 0.5, "alert_hold_s": 0.75,
          "alert_exit": 0.35, "alert_weight_floor": 0.8, "chip_min": 0.3, "refractory_s": 600, "toxic_haptic": 0.3, "toxic_hold_s": 1.0, "verify_genus_p": 0.25,
-         "text_min": 0.561, "banner_sum": 0.002, "banner_strong": 0.02, "conditional_min": 0.02, "species_min": 0.8, "genus_min": 0.8}
+         "text_min": 0.561, "banner_sum": 0.002, "banner_strong": 0.02, "conditional_min": 0.02, "species_min": 0.8, "genus_min": 0.8,
+         # D-051 box-rule fields (app 0.7.3+; older apps ignore them). Today's rule B0: no candidate passed on val.
+         "contain_exempt_fill": 0.8, "contain_outer_ratio": 0.0, "max_candidates": 6, "max_shown": 3}
     gate = det_dir / "presence.json"
     if gate.exists():
         g = json.loads(gate.read_text())
@@ -299,10 +445,27 @@ def main() -> None:
     ap.add_argument("--detector-regions", default="", help="the same detector with region_logits (detector_app --regions), shipped "
                     "as detector_rg.* in group app:<--regions-app>: older apps skip it and run detector.tflite (D-045)")
     ap.add_argument("--regions-app", type=int, default=11, help="lowest app versionCode that reads detector_rg.json (11 = app 0.7)")
+    ap.add_argument("--monotone-against", default="published",
+                    help="installed catalog(s) the new one must not weaken (D-051 (d)): comma list of 'published' (the "
+                         "bundle latest.json names) and catalog.json paths relative to $TRANSFERNER_DATA; '' skips")
+    ap.add_argument("--monotone-check", action="store_true",
+                    help="only run the D-051 monotone check of data/traits/species_traits.csv against --monotone-against "
+                         "(no bundle is built); exits non-zero on any decrease")
+    ap.add_argument("--monotone-out", default="", help="folder for the monotone_*.csv change lists (default: none)")
     args = ap.parse_args()
     root = data_root()
     repo = Path(__file__).resolve().parents[3]
     base = root / "bundle"
+    if args.monotone_check or args.monotone_against:
+        enforce = monotone_enforced(args.min_app)
+        new_cat = {"species": catalog_species(root, repo)}
+        for k, bp in enumerate(monotone_baselines(root, args.monotone_against)):
+            print(f"monotone: against {bp} (min_app {args.min_app}; enforced: {', '.join(enforce)})", flush=True)
+            mo = Path(args.monotone_out) / (bp.parent.name if k else "") if args.monotone_out else None
+            res = monotone_check(json.loads(bp.read_text()), new_cat, mo)
+            assert_monotone(res, enforce)
+        if args.monotone_check:
+            return
     out = base / args.version
     if out.exists():
         shutil.rmtree(out)

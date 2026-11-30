@@ -53,6 +53,7 @@ from torchvision.ops import batched_nms, box_iou, nms
 from torchvision.transforms import v2
 
 from ..data.pseudo_boxes import drop_nested
+from ..eval.box_rules import PART_PROMPTS
 from ..eval.metrics import coco_map
 from ..utils.config import data_root, load
 from ..utils.csvlog import RunLog
@@ -243,7 +244,8 @@ def anchors_for(model: SSD, size: int, dev) -> torch.Tensor:
 
 
 def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thresh: float = 0.5,
-                     neg_floor: int = 0, inside_ignore: float = 0.0):
+                     neg_floor: int = 0, inside_ignore: float = 0.0, part_negatives: float = 0.0,
+                     stats: dict | None = None):
     """torchvision's SSD matching + loss (SSDMatcher at 0.5, smooth-L1 on encoded boxes, softmax CE with
     3:1 hard-negative mining, both normalised by the foreground count) for one shared anchor set, vectorised
     over the batch. torchvision loops over images and launches ~700 small kernels per step of 64 (87 ms vs
@@ -261,7 +263,15 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      -log(1 - P(background)) = -log sum_g P(g), so it teaches objectness and leaves the genus free
       targets[i]["ignore"]     (K, 4) boxes whose anchors are never negatives (IoU >= 0.4 or half inside): group
                      boxes (tree lines, hedges) and per-flower boxes
-      targets[i]["negatives"] = False   positives only: no hard negatives in this image (plants may be unboxed)"""
+      targets[i]["negatives"] = False   positives only: no hard negatives in this image (plants may be unboxed)
+    D-051 option (part negatives; needs inside_ignore > 0):
+      part_negatives R > 0 with targets[i]["whole"], a (G_i,) bool per box: inside a box flagged True (a large
+                     whole-plant target, chosen by the caller), an anchor at least inside_ignore inside it stays
+                     blocked only if its area is >= R x the box's area; a smaller one (a leaf or flower of that
+                     plant) can be mined as a hard negative. Unflagged boxes, ignore regions and positives keep
+                     their rules, so an anchor inside a flagged box and also inside an unflagged one stays
+                     blocked. At R = 0, or with no box flagged, the loss is today's, bit for bit.
+    stats: if a dict, it receives the (B, A) masks "blocked" (never mined) and "hard" (mined), and "n_neg"."""
     reg, logits = out["bbox_regression"].float(), out["cls_logits"].float()
     B, A, C = logits.shape
     G = max(1, max(len(t["boxes"]) for t in targets))
@@ -313,13 +323,29 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         ix = (torch.minimum(gt[..., None, 2], a[:, 2]) - torch.maximum(gt[..., None, 0], a[:, 0])).clamp(min=0)
         iy = (torch.minimum(gt[..., None, 3], a[:, 3]) - torch.maximum(gt[..., None, 1], a[:, 1])).clamp(min=0)
         ioa = (ix * iy / ((a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])).clamp(min=1e-6)).masked_fill(~valid[..., None], 0)
-        blocked = blocked | (ioa.amax(1) >= inside_ignore)
+        wh = None
+        if part_negatives > 0:
+            wh = torch.zeros(B, G, dtype=torch.bool, device=anchors0.device)
+            for i, t in enumerate(targets):
+                w = t.get("whole")
+                if w is not None and len(w):
+                    assert len(w) == len(t["boxes"]), "targets[i]['whole'] needs one flag per box"
+                    wh[i, :len(w)] = w
+        if wh is not None and wh.any():
+            a_area = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])                          # (A,)
+            g_area = (gt[..., 2] - gt[..., 0]) * (gt[..., 3] - gt[..., 1])              # (B, G)
+            part = wh[..., None] & (a_area < part_negatives * g_area[..., None])        # (B, G, A)
+            blocked = blocked | ((ioa >= inside_ignore) & ~part).any(1)
+        else:
+            blocked = blocked | (ioa.amax(1) >= inside_ignore)
     off = torch.tensor([not t.get("box_loss", True) for t in targets], device=anchors0.device)
     if off.any():
         n_neg = n_neg.masked_fill(off[:, None], 0)
     neg = cls.detach().masked_fill(blocked, -float("inf"))
     _, idx = neg.sort(1, descending=True)
     hard = (idx.sort(1)[1] < n_neg) & ~blocked
+    if stats is not None:
+        stats.update(blocked=blocked, hard=hard, n_neg=n_neg)
     N = max(1, n_fg)
     return bbox / N, (cls[fg].sum() + cls[hard].sum()) / N
 
@@ -425,13 +451,18 @@ def photometric(kind: str):
     return v2.RandomApply([v2.ColorJitter(brightness=0.125, contrast=0.5, saturation=0.5, hue=0.02)], p=0.5)
 
 
+WHOLE_BIT = 1 << 24          # a label bit marking a whole-plant target while it rides through the crop (D-051)
+
+
 class BoxSet(Dataset):
     def __init__(self, root, items: list, size: int, train: bool, low_light_p: float = 0.0, photo: str = "ssd",
-                 zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None):
+                 zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None, whole: dict | None = None):
         """ignore: {path: frac boxes} that are neither positive nor negative for the SSD loss (D-046b: boxes the
-        BioCLIP check rejected on photos that keep others); they ride through the same crop as the targets."""
+        BioCLIP check rejected on photos that keep others); they ride through the same crop as the targets.
+        whole: {path: bool per target box (as in items)}, True for a whole-plant target (load_items(whole=...));
+        sample_whole() returns the flags of the boxes that survive the crop (D-051 part negatives)."""
         self.root, self.items, self.size, self.train, self.low_light_p = root, items, size, train, low_light_p
-        self.wb_p, self.ignore = wb_p, ignore or {}
+        self.wb_p, self.ignore, self.whole = wb_p, ignore or {}, whole or {}
         if train:
             self.tf = v2.Compose([
                 photometric(photo),
@@ -452,13 +483,25 @@ class BoxSet(Dataset):
 
     def sample(self, i):
         """-> img, boxes, labels, image genus label, ignore boxes (pixels; empty without self.ignore)."""
+        return self.sample_whole(i)[:5]
+
+    def sample_whole(self, i):
+        """sample(), plus one bool per returned box: a whole-plant target (all False for photos not in self.whole).
+        The flag rides through the crop and flip as a high label bit (WHOLE_BIT), as ignore boxes ride as label 0
+        (D-049); the transforms never read label values, so the image, boxes and labels are those of sample()."""
         path, frac, lab = self.items[i]
         img = decode_image(str(self.root / path), mode=ImageReadMode.RGB)
         h, w = img.shape[-2:]
         ig = self.ignore.get(path)
         n_ig = 0 if ig is None else len(ig)
+        wh = self.whole.get(path)
+        if wh is not None:
+            assert len(wh) == len(lab), f"{path}: {len(wh)} whole-plant flags for {len(lab)} boxes"
+            lab_t = np.where(wh, lab | WHOLE_BIT, lab)
+        else:
+            lab_t = lab
         allf = np.concatenate([frac, ig]).astype(np.float32) if n_ig else frac
-        alll = np.concatenate([lab, np.zeros(n_ig, lab.dtype)]) if n_ig else lab    # 0 marks an ignore box
+        alll = np.concatenate([lab_t, np.zeros(n_ig, lab.dtype)]) if n_ig else lab_t    # 0 marks an ignore box
         boxes = tv_tensors.BoundingBoxes(torch.tensor(allf) * torch.tensor([w, h, w, h]), format="XYXY",
                                          canvas_size=(h, w))
         img, tgt = self.tf(tv_tensors.Image(img), {"boxes": boxes, "labels": torch.as_tensor(alll)})
@@ -469,7 +512,11 @@ class BoxSet(Dataset):
             img = field_degrade(img, self.size, self.low_light_p)
         b, l = tgt["boxes"].as_subclass(torch.Tensor).float(), tgt["labels"].long()
         m = l == 0
-        return img, b[~m], l[~m], int(lab[0]), b[m]
+        if wh is None:
+            return img, b[~m], l[~m], int(lab[0]), b[m], torch.zeros(int((~m).sum()), dtype=torch.bool)
+        whole = (l & WHOLE_BIT) != 0
+        l = l & ~WHOLE_BIT
+        return img, b[~m], l[~m], int(lab[0]), b[m], whole[~m]
 
 
 def collate(batch):
@@ -478,9 +525,13 @@ def collate(batch):
     return torch.stack(imgs), list(boxes), list(labels), torch.tensor(genus)
 
 
-def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, genera: list | None = None):
+def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, genera: list | None = None,
+               whole: dict | None = None):
     """-> genera (sorted, train), family_of (per genus), {split: [(path, frac boxes, labels)]}, image genus per split.
-    genera: a fixed genus list (a trained checkpoint's labels.json); photos of other genera are dropped."""
+    genera: a fixed genus list (a trained checkpoint's labels.json); photos of other genera are dropped.
+    whole: if a dict, it is filled with {path: bool per box, aligned with the item's boxes}: True where the box's
+    OWLv2 prompt is a whole-plant prompt, i.e. not a part (eval/box_rules.PART_PROMPTS, the Y2 split: a leaf, a
+    flower, a fruit, a tree trunk) and not a full-frame fallback box (D-051 part negatives)."""
     bx = pd.read_parquet(root / boxes_path)
     ex_p = root / "manifests/exclude_uuids.parquet"            # D-045: homonym (wrong-species) rows
     if ex_p.exists():
@@ -521,15 +572,27 @@ def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, gene
         path = d.path.to_numpy()
         end = np.append(start[1:], len(d))
         splits[split] = [(path[s], xy[s:e], lab[s:e]) for s, e, k in zip(start, end, sel) if k]
+        if whole is not None:
+            wh = (d.prompt.notna() & ~d.prompt.isin(PART_PROMPTS) & ~d.fallback.astype(bool)).to_numpy()
+            whole.update({path[s]: wh[s:e] for s, e, k in zip(start, end, sel) if k})
     return genera, family_of, families, splits
 
 
 # ------------------------------------------------------------------------------------------ eval
-def app_boxes(box: np.ndarray, score: np.ndarray, size: int, contain: float = 0.8, max_boxes: int = 4):
+def app_boxes(box: np.ndarray, score: np.ndarray, size: int, contain: float = 0.8, max_boxes: int = 4,
+              exempt_fill: float = 0.8, outer_ratio: float = 0.0):
     """core/Live.kt BoxRules.organize without its score thresholds (AP sweeps scores): best first, a box at least
-    `contain` inside a kept box is dropped unless that kept box fills the frame (>= 80% of it), at most max_boxes."""
+    `contain` inside a kept box is dropped unless that kept box covers >= exempt_fill of the frame (tuning.json
+    contain_exempt_fill; > 1 turns the exemption off), at most max_boxes. With outer_ratio > 0 (tuning.json
+    contain_outer_ratio, D-051), a box that does not fill the frame (< 80%, fixed) removes the kept boxes at least
+    `contain` inside it that it scores >= outer_ratio x. The defaults are app 0.7.2's rule.
+    eval/box_rules.py holds the float32 port that the app's Kotlin is checked against."""
     keep = []
     area = lambda b: max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+    def inside(b, o):
+        inter = max(0.0, min(b[2], o[2]) - max(b[0], o[0])) * max(0.0, min(b[3], o[3]) - max(b[1], o[1]))
+        return inter / area(b) if area(b) > 0 else 0.0
     for i in np.argsort(-score):
         if len(keep) >= max_boxes:
             break
@@ -537,14 +600,16 @@ def app_boxes(box: np.ndarray, score: np.ndarray, size: int, contain: float = 0.
         ok = True
         for k in keep:
             o = box[k]
-            if area(o) >= 0.8 * size * size:
+            if area(o) >= exempt_fill * size * size:
                 continue
-            inter = max(0.0, min(b[2], o[2]) - max(b[0], o[0])) * max(0.0, min(b[3], o[3]) - max(b[1], o[1]))
-            if area(b) > 0 and inter / area(b) >= contain:
+            if inside(b, o) >= contain:
                 ok = False
                 break
-        if ok:
-            keep.append(i)
+        if not ok:
+            continue
+        if outer_ratio > 0 and not area(b) >= 0.8 * size * size:
+            keep = [k for k in keep if not (inside(box[k], b) >= contain and score[i] >= outer_ratio * score[k])]
+        keep.append(i)
     keep = np.array(keep, int)
     return box[keep], score[keep]
 

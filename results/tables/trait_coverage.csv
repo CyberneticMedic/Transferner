@@ -1,8 +1,8 @@
-set,species,with_species_page,with_page,with_rows,toxic,contact_toxic,ingestion_toxic,edible,conditional,test_images,test_image_share_with_page
-all,4531,1677,2430,953,643,212,643,240,198,176590,0.6749
-must_include,128,83,115,97,70,29,70,22,23,589,1.0
-lookalike,169,133,165,163,101,16,101,46,63,10305,0.9969
-top500_regional,500,432,445,196,139,40,139,57,32,38387,0.8874
-Tracheophyta,4010,1675,2428,953,643,212,643,240,198,171871,0.6925
-Marchantiophyta,175,1,1,0,0,0,0,0,0,1592,0.0534
-Bryophyta,346,1,1,0,0,0,0,0,0,3127,0.0249
+set,species,with_species_page,with_page,with_rows,toxic,contact_toxic,ingestion_toxic,edible,conditional,with_usda_row,with_clemson_row,test_images,test_image_share_with_page,test_image_share_with_rows,test_image_share_toxic
+all,4531,1677,2430,982,677,212,677,235,206,82,3,176590,0.6749,0.2584,0.1861
+must_include,128,83,115,97,70,29,70,22,23,4,0,589,1.0,1.0,0.8913
+lookalike,169,133,165,163,103,16,103,44,65,14,0,10305,0.9969,0.9823,0.6886
+top500_regional,500,432,445,205,152,40,152,53,36,30,0,38387,0.8874,0.4052,0.2983
+Tracheophyta,4010,1675,2428,982,677,212,677,235,206,82,3,171871,0.6925,0.2655,0.1912
+Marchantiophyta,175,1,1,0,0,0,0,0,0,0,0,1592,0.0534,0.0,0.0
+Bryophyta,346,1,1,0,0,0,0,0,0,0,0,3127,0.0249,0.0,0.0

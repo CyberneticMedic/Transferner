@@ -302,17 +302,24 @@ fun LiveScreen(vm: AppViewModel) {
                         }
                     }
 
-                    // update banner (D-042) and the second-photo banner
+                    // update banner (D-042), the model download's progress (D-051) and the second-photo banner
                     val upd by vm.appUpdate.collectAsState()
                     val bundleNew by vm.bundleUpdate.collectAsState()
+                    val dl by vm.download.collectAsState()
+                    val dlRun = dl as? io.github.cyberneticmedic.transferner.data.DownloadController.State.Running
                     val updText = when {
                         upd is UpdateState.Available || upd is UpdateState.Ready || upd is UpdateState.Downloading ->
-                            "App update available" + if (bundleNew != null) " · new models" else ""
-                        bundleNew != null -> "New models available"
+                            "App update available" + if (bundleNew != null && dlRun == null) " · new models" else ""
+                        bundleNew != null && dlRun == null -> "New models available"
                         else -> null
                     }
                     Column(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (dlRun != null && !walk) {
+                            val p = dlRun.p
+                            Pill("Downloading models " + (p?.takeIf { it.totalBytes > 0 }?.let { "${(100 * it.doneBytes / it.totalBytes).coerceIn(0, 100)} %" } ?: "…"),
+                                Color.White, C.ink) { vm.go(Screen.SETTINGS) }
+                        }
                         if (updText != null && !walk) Pill("$updText · tap to update", Color.White, C.ink) { vm.go(Screen.SETTINGS) }
                         if (second != null) Pill("Second photo: a different part of the same plant · tap to cancel", Amber, C.ink) { vm.cancelSecondPhoto() }
                     }

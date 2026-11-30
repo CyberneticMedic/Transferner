@@ -1,0 +1,1874 @@
+{
+ "note": "D-051 warning-rule parity: written by transferner.eval.warning_flags --write-parity; the Kotlin WarningParityTest asserts every field. Synthetic species, no real claims.",
+ "rules": "d051",
+ "catalog": {
+  "species": [
+   {
+    "i": 0,
+    "name": "Alpha nca",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "seed",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/seed",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 1,
+    "name": "Alpha ncb",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "fruit",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 2,
+    "name": "Alpha rel",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": []
+   },
+   {
+    "i": 3,
+    "name": "Alpha edi",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 4,
+    "name": "Alpha whole",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "whole",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/whole",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 5,
+    "name": "Alpha nca",
+    "common": "",
+    "genus": "Alpha",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "seed",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/seed",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 6,
+    "name": "Beta sev",
+    "common": "",
+    "genus": "Beta",
+    "family": "Fabaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 7,
+    "name": "Beta rel",
+    "common": "",
+    "genus": "Beta",
+    "family": "Fabaceae",
+    "traits": []
+   },
+   {
+    "i": 8,
+    "name": "Beta edi",
+    "common": "",
+    "genus": "Beta",
+    "family": "Fabaceae",
+    "traits": [
+     {
+      "part": "seed",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/seed",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 9,
+    "name": "Gamma sli",
+    "common": "",
+    "genus": "Gamma",
+    "family": "Fabaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 10,
+    "name": "Gamma rel",
+    "common": "",
+    "genus": "Gamma",
+    "family": "Fabaceae",
+    "traits": []
+   },
+   {
+    "i": 11,
+    "name": "Gamma edi",
+    "common": "",
+    "genus": "Gamma",
+    "family": "Fabaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 12,
+    "name": "Delta cult",
+    "common": "",
+    "genus": "Delta",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "USDA PLANTS Toxicity: Severe for the cultivar 'Bradford' (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "cultivar",
+      "cultivar": "Bradford",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 13,
+    "name": "Delta rel",
+    "common": "",
+    "genus": "Delta",
+    "family": "Rosaceae",
+    "traits": []
+   },
+   {
+    "i": 14,
+    "name": "Delta edi",
+    "common": "",
+    "genus": "Delta",
+    "family": "Rosaceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 15,
+    "name": "Epsilon tax",
+    "common": "",
+    "genus": "Epsilon",
+    "family": "Taxaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "moderate",
+      "conditions": "USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "USDA PLANTS Toxicity: Severe for the cultivar 'Stricta' (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "cultivar",
+      "cultivar": "Stricta",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 16,
+    "name": "Epsilon rel",
+    "common": "",
+    "genus": "Epsilon",
+    "family": "Taxaceae",
+    "traits": []
+   },
+   {
+    "i": 17,
+    "name": "Epsilon raise",
+    "common": "",
+    "genus": "Epsilon",
+    "family": "Taxaceae",
+    "traits": [
+     {
+      "part": "seed",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/seed",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 18,
+    "name": "Zeta none",
+    "common": "",
+    "genus": "Zeta",
+    "family": "Poaceae",
+    "traits": []
+   },
+   {
+    "i": 19,
+    "name": "Zeta nc",
+    "common": "",
+    "genus": "Zeta",
+    "family": "Poaceae",
+    "traits": [
+     {
+      "part": "seed",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/seed",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 20,
+    "name": "Eta cond",
+    "common": "",
+    "genus": "Eta",
+    "family": "Moraceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "conditional",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "sap",
+      "category": "toxic",
+      "contact_toxic": 1,
+      "ingestion_toxic": 0,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/sap",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 21,
+    "name": "Eta condonly",
+    "common": "",
+    "genus": "Eta",
+    "family": "Moraceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "conditional",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 22,
+    "name": "Theta unst",
+    "common": "",
+    "genus": "Theta",
+    "family": "Solanaceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 23,
+    "name": "Theta mix",
+    "common": "",
+    "genus": "Theta",
+    "family": "Solanaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "root",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/root",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 24,
+    "name": "Theta rel",
+    "common": "",
+    "genus": "Theta",
+    "family": "Solanaceae",
+    "traits": []
+   },
+   {
+    "i": 25,
+    "name": "Iota ivy",
+    "common": "",
+    "genus": "Iota",
+    "family": "Anacardiaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 1,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 26,
+    "name": "Conium hem",
+    "common": "",
+    "genus": "Conium",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "whole",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/whole",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 27,
+    "name": "Cicuta wat",
+    "common": "",
+    "genus": "Cicuta",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "root",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/root",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 28,
+    "name": "Daucus car",
+    "common": "",
+    "genus": "Daucus",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 1,
+      "ingestion_toxic": 0,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "root",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/root",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 29,
+    "name": "Daucus pus",
+    "common": "",
+    "genus": "Daucus",
+    "family": "Apiaceae",
+    "traits": []
+   },
+   {
+    "i": 30,
+    "name": "Zizia aur",
+    "common": "",
+    "genus": "Zizia",
+    "family": "Apiaceae",
+    "traits": []
+   },
+   {
+    "i": 31,
+    "name": "Osmo cla",
+    "common": "",
+    "genus": "Osmo",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "root",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/root",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 32,
+    "name": "Pasti sli",
+    "common": "",
+    "genus": "Pasti",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 33,
+    "name": "Pasti rel",
+    "common": "",
+    "genus": "Pasti",
+    "family": "Apiaceae",
+    "traits": []
+   },
+   {
+    "i": 34,
+    "name": "Kappa nod",
+    "common": "",
+    "genus": "Kappa",
+    "family": "Asteraceae",
+    "traits": []
+   },
+   {
+    "i": 35,
+    "name": "Lambda edi",
+    "common": "",
+    "genus": "Lambda",
+    "family": "Asteraceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "flower",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/flower",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 36,
+    "name": "Mu sli",
+    "common": "",
+    "genus": "Mu",
+    "family": "Ericaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 37,
+    "name": "Mu mod",
+    "common": "",
+    "genus": "Mu",
+    "family": "Ericaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "moderate",
+      "conditions": "USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 38,
+    "name": "Mu cult",
+    "common": "",
+    "genus": "Mu",
+    "family": "Ericaceae",
+    "traits": [
+     {
+      "part": "fruit",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "high",
+      "conditions": "USDA PLANTS Toxicity: Severe for the cultivar 'Alba' (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "cultivar",
+      "cultivar": "Alba",
+      "propagate": false
+     }
+    ]
+   },
+   {
+    "i": 39,
+    "name": "Mu whole",
+    "common": "",
+    "genus": "Mu",
+    "family": "Ericaceae",
+    "traits": [
+     {
+      "part": "whole",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/whole",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 40,
+    "name": "Levis off",
+    "common": "",
+    "genus": "Levis",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "whole",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/whole",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "leaf",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 41,
+    "name": "Sium sua",
+    "common": "",
+    "genus": "Sium",
+    "family": "Apiaceae",
+    "traits": [
+     {
+      "part": "root",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/root",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 42,
+    "name": "Nu usda",
+    "common": "",
+    "genus": "Nu",
+    "family": "Fagaceae",
+    "traits": [
+     {
+      "part": "leaf",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "low",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/leaf",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     },
+     {
+      "part": "fruit",
+      "category": "edible",
+      "contact_toxic": 0,
+      "ingestion_toxic": 0,
+      "severity": "",
+      "conditions": "",
+      "source": "NC State Extension Gardener Plant Toolbox",
+      "url": "https://example.org/fruit",
+      "accessed": "2026-11-30",
+      "scope": "",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   },
+   {
+    "i": 43,
+    "name": "Nu stel",
+    "common": "",
+    "genus": "Nu",
+    "family": "Fagaceae",
+    "traits": [
+     {
+      "part": "unspecified",
+      "category": "toxic",
+      "contact_toxic": 0,
+      "ingestion_toxic": 1,
+      "severity": "moderate",
+      "conditions": "USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated)",
+      "source": "USDA PLANTS",
+      "url": "https://example.org/unspecified",
+      "accessed": "2026-11-30",
+      "scope": "humans_or_livestock",
+      "level": "",
+      "cultivar": "",
+      "propagate": true
+     }
+    ]
+   }
+  ]
+ },
+ "expect": {
+  "species": [
+   {
+    "i": 0,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": false,
+    "congener_severity": "low",
+    "congener_parts": [
+     "fruit",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 1,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "leaf",
+     "seed",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 2,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 3,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "fruit",
+     "leaf",
+     "seed",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 4,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 5,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": false,
+    "congener_severity": "low",
+    "congener_parts": [
+     "fruit",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 6,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 7,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 8,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "unspecified"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 9,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 10,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 11,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 12,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 13,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 14,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 15,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "seed",
+     "unspecified"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 16,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 17,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 18,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 19,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 20,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 21,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": false,
+    "congener_severity": "low",
+    "congener_parts": [
+     "sap"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 22,
+    "toxic": true,
+    "serious": true,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "",
+    "congener_parts": [
+     "leaf",
+     "root"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 23,
+    "toxic": true,
+    "serious": true,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "",
+    "congener_parts": [
+     "fruit"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 24,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 25,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 26,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 27,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "leaf",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 28,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "root",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 29,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "genus or family",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 30,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "family",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 31,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "leaf",
+     "root",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 32,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "leaf",
+     "root",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 33,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": true,
+    "relative_serious": true,
+    "relative_level": "family",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": true
+   },
+   {
+    "i": 34,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 35,
+    "toxic": false,
+    "serious": false,
+    "severity": "",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": false,
+    "congener_serious": false,
+    "congener_severity": "",
+    "congener_parts": [],
+    "needs_caution": false
+   },
+   {
+    "i": 36,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "moderate",
+    "congener_parts": [
+     "unspecified",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 37,
+    "toxic": true,
+    "serious": true,
+    "severity": "moderate",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": false,
+    "congener_severity": "low",
+    "congener_parts": [
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 38,
+    "toxic": true,
+    "serious": true,
+    "severity": "high",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "moderate",
+    "congener_parts": [
+     "leaf",
+     "unspecified",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 39,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "moderate",
+    "congener_parts": [
+     "unspecified"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 40,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "root",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 41,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "high",
+    "congener_parts": [
+     "leaf",
+     "whole"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 42,
+    "toxic": true,
+    "serious": false,
+    "severity": "low",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": true,
+    "congener_severity": "moderate",
+    "congener_parts": [
+     "unspecified"
+    ],
+    "needs_caution": true
+   },
+   {
+    "i": 43,
+    "toxic": true,
+    "serious": true,
+    "severity": "moderate",
+    "relative": false,
+    "relative_serious": false,
+    "relative_level": "genus",
+    "congener": true,
+    "congener_serious": false,
+    "congener_severity": "low",
+    "congener_parts": [
+     "leaf"
+    ],
+    "needs_caution": true
+   }
+  ],
+  "genus_level": {
+   "Alpha|Rosaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Beta|Fabaceae": {
+    "level": 2,
+    "buzz_level": 0
+   },
+   "Cicuta|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Conium|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Daucus|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Delta|Rosaceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Epsilon|Taxaceae": {
+    "level": 2,
+    "buzz_level": 1
+   },
+   "Eta|Moraceae": {
+    "level": 1,
+    "buzz_level": 1
+   },
+   "Gamma|Fabaceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Iota|Anacardiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Kappa|Asteraceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Lambda|Asteraceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Levis|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Mu|Ericaceae": {
+    "level": 2,
+    "buzz_level": 1
+   },
+   "Nu|Fagaceae": {
+    "level": 2,
+    "buzz_level": 1
+   },
+   "Nullus|Rosaceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Osmo|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Pasti|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Ptilimnium|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Sium|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Theta|Solanaceae": {
+    "level": 2,
+    "buzz_level": 2
+   },
+   "Zeta|Poaceae": {
+    "level": 0,
+    "buzz_level": 0
+   },
+   "Zizia|Apiaceae": {
+    "level": 2,
+    "buzz_level": 2
+   }
+  }
+ }
+}

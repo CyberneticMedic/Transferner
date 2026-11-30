@@ -1,0 +1,150 @@
+scientific_name,kind,nc_state,other,detail,effect
+Gelsemium sempervirens,clemson_held,high,unstated,Clemson HGIC: sap may irritate the skin of sensitive people (sap),"held: no severity stated, and the species' cited severity is high; importing it would make the app show 'severity not stated' instead of 'high' (one severity per species). Needs a per-route severity in the app or the user's call (D-051)"
+Sanguinaria canadensis,clemson_held,high,unstated,Clemson HGIC: sap from the cut rhizome is caustic to skin and poisonous if swallowed (sap),"held: no severity stated, and the species' cited severity is high; importing it would make the app show 'severity not stated' instead of 'high' (one severity per species). Needs a per-route severity in the app or the user's call (D-051)"
+Triadica sebifera,clemson_held,moderate,unstated,Clemson HGIC: sap of young trees can irritate human skin (sap),"held: no severity stated, and the species' cited severity is moderate; importing it would make the app show 'severity not stated' instead of 'moderate' (one severity per species). Needs a per-route severity in the app or the user's call (D-051)"
+Triadica sebifera,clemson_held,moderate,unstated,"Clemson HGIC: seeds and leaves are toxic to people and cattle (nausea, vomiting) (seed)","held: no severity stated, and the species' cited severity is moderate; importing it would make the app show 'severity not stated' instead of 'moderate' (one severity per species). Needs a per-route severity in the app or the user's call (D-051)"
+Coronilla varia,cultivar_only,moderate,low,USDA PLANTS Toxicity: Slight for the cultivar 'Chemung' (people or livestock; part and route not stated); USDA PLANTS Toxicity: Slight for the cultivar 'Emerald' (people or livestock; part and route not stated); USDA PLANTS Toxicity: Slight for the cultivar 'Penngift' (people or livestock; part and route not stated),flags its own species only (propagate False)
+Lathyrus latifolius,cultivar_only,low,moderate,USDA PLANTS Toxicity: Moderate for the cultivar 'Lancer' (people or livestock; part and route not stated),flags its own species only (propagate False)
+Lolium pratense,cultivar_only,no toxic row,low,USDA PLANTS Toxicity: Slight for the cultivar 'Ensign' (people or livestock; part and route not stated),flags its own species only (propagate False)
+Pyrus calleryana,cultivar_only,no toxic row,high,USDA PLANTS Toxicity: Severe for the cultivar 'Bradford' (people or livestock; part and route not stated),flags its own species only (propagate False)
+Trifolium incarnatum,cultivar_only,no toxic row,low,USDA PLANTS Toxicity: Slight for the cultivar 'Autauga' (people or livestock; part and route not stated),flags its own species only (propagate False)
+Acer rubrum,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: sap,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Aronia melanocarpa,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: fruit,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Juglans cinerea,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: seed,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Juglans nigra,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: seed,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Rubus idaeus,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: fruit,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Rubus idaeus,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: leaf,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Trifolium pratense,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: flower,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Trifolium pratense,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: leaf,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Trifolium repens,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: flower,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Trifolium repens,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: fruit,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Trifolium repens,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: leaf,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Yucca aloifolia,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: flower,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Yucca aloifolia,edible_made_conditional,,,NC State Extension Gardener Plant Toolbox: fruit,"another cited source (USDA PLANTS) lists this plant as toxic, so the edible claim is conditional"
+Acer rubrum,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Aronia melanocarpa,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Juglans cinerea,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Juglans nigra,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Rubus idaeus,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Trifolium pratense,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Trifolium repens,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Yucca aloifolia,edible_vs_toxic,"edible, no poison section",low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State edible claim becomes conditional
+Aesculus glabra,usda_higher,low,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Asclepias incarnata,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Crotalaria spectabilis,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Equisetum arvense,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Euonymus atropurpureus,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Fagopyrum esculentum,usda_higher,low,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Gymnocladus dioicus,usda_higher,low,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Helenium autumnale,usda_higher,moderate,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Lathyrus latifolius,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate for the cultivar 'Lancer' (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Prunus serotina,usda_higher,moderate,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Prunus virginiana,usda_higher,low,high,USDA PLANTS Toxicity: Severe (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Quercus stellata,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Rhododendron maximum,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Sorghum bicolor,usda_higher,low,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),species severity raised to the USDA rating (D-051 user decision 1)
+Coronilla varia,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight for the cultivar 'Chemung' (people or livestock; part and route not stated); USDA PLANTS Toxicity: Slight for the cultivar 'Emerald' (people or livestock; part and route not stated); USDA PLANTS Toxicity: Slight for the cultivar 'Penngift' (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Digitalis purpurea,usda_lower,high,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Ligustrum japonicum,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Melia azedarach,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Nerium oleander,usda_lower,high,moderate,USDA PLANTS Toxicity: Moderate (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Phytolacca americana,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Prunus americana,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Prunus angustifolia,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Senecio vulgaris,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Solanum lycopersicum,usda_lower,moderate,low,USDA PLANTS Toxicity: Slight for Solanum lycopersicum var. lycopersicum (people or livestock; part and route not stated),NC State's row stands (more toxic wins)
+Acalypha virginica,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Agave americana,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Asclepias tuberosa,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Asimina triloba,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Berberis julianae,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Caltha palustris,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Campsis radicans,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Caulophyllum thalictroides,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Celastrus scandens,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Cephalanthus occidentalis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Clematis virginiana,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Clintonia borealis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Convallaria majalis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Cytisus scoparius,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Eclipta prostrata,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Euonymus americanus,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Fagus grandifolia,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Hedera helix,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Helenium flexuosum,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Heliotropium curassavicum,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Hydrangea macrophylla,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Hydrangea quercifolia,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Hypericum prolificum,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex coriacea,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex cornuta,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex crenata,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex glabra,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex opaca,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex verticillata,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ilex vomitoria,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Impatiens capensis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ipomoea pes-caprae,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Iris fulva,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Iris virginica,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Kalmia latifolia,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Lathyrus hirsutus,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Leucothoe axillaris,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ligustrum vulgare,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Liriope muscari,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Lobelia cardinalis,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Lonicera japonica,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Lonicera maackii,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Lyonia lucida,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Morus alba,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Morus rubra,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Nandina domestica,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Nekemias arborea,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Packera aurea,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Parthenocissus quinquefolia,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Passiflora lutea,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Peltandra virginica,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Pieris japonica,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Podocarpus macrophyllus,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus alba,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus bicolor,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus coccinea,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus falcata,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus imbricaria,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus laevis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus laurifolia,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus lyrata,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus macrocarpa,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus marilandica,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus michauxii,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus montana,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus muehlenbergii,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus nigra,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus palustris,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus phellos,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus pumila,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus rubra,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus shumardii,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus velutina,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Quercus virginiana,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ranunculus abortivus,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ranunculus hispidus,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Ranunculus sceleratus,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Rhododendron arborescens,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Rhododendron atlanticum,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Rhododendron periclymenoides,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Rhododendron viscosum,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Robinia pseudoacacia,usda_none_vs_toxic,high,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Sambucus canadensis,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Sassafras albidum,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Symphoricarpos orbiculatus,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Symplocarpus foetidus,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Taraxacum officinale,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Tradescantia virginiana,usda_none_vs_toxic,low,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Wisteria frutescens,usda_none_vs_toxic,moderate,None,USDA PLANTS Toxicity: None,no row; None never lowers NC State
+Achillea millefolium,usda_subtaxon_not_used,no toxic row,low,USDA PLANTS Toxicity: Slight for Achillea millefolium var. occidentalis (ACMIO),not applied: the species has its own species-level USDA rating
+Prunus serotina,usda_subtaxon_not_used,moderate,high,USDA PLANTS Toxicity: Severe for Prunus serotina var. rufula (PRSER2),not applied: the species has its own species-level USDA rating
+Prunus virginiana,usda_subtaxon_not_used,low,high,USDA PLANTS Toxicity: Severe for Prunus virginiana var. demissa (PRVID),not applied: the species has its own species-level USDA rating
+Sambucus nigra,usda_subtaxon_not_used,moderate,moderate,USDA PLANTS Toxicity: Moderate for Sambucus nigra ssp. cerulea (SANIC5),not applied: a different subtaxon from the label species (not the autonym)
+Sorghum bicolor,usda_subtaxon_not_used,low,moderate,USDA PLANTS Toxicity: Moderate for Sorghum bicolor ssp. bicolor (SOBIB),not applied: the species has its own species-level USDA rating
+Sorghum bicolor,usda_subtaxon_not_used,low,low,USDA PLANTS Toxicity: Slight for Sorghum bicolor ssp. drummondii (SOBID),not applied: the species has its own species-level USDA rating

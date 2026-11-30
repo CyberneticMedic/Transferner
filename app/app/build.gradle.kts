@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.cyberneticmedic.transferner"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.7.2"
+        versionCode = 14
+        versionName = "0.7.3"
         ndk { abiFilters += listOf("arm64-v8a") }        // Pixel 7-9 (D-003); keeps the APK small
         buildConfigField("String", "TAILNET_SERVERS", "\"${localProps.getProperty("transferner.tailnet", "")}\"")
     }
@@ -78,6 +78,17 @@ tasks.withType<Test>().configureEach {
     systemProperty("transferner.server", (project.findProperty("transferner.server") as String?) ?: "")
     systemProperty("transferner.mirror", (project.findProperty("transferner.mirror") as String?) ?: "")
     systemProperty("transferner.mirrorServer", (project.findProperty("transferner.mirrorServer") as String?) ?: "")
+    systemProperty("transferner.mirrorFrom", (project.findProperty("transferner.mirrorFrom") as String?) ?: "0.2")
+    systemProperty("transferner.mirrorTo", (project.findProperty("transferner.mirrorTo") as String?) ?: "0.3")
     systemProperty("java.io.tmpdir", layout.buildDirectory.dir("tmp").get().asFile.path)
+    // D-051: the parity fixtures the Python side writes (tests/fixtures) and the opt-in overrides are test inputs, so a
+    // regenerated fixture re-runs the tests instead of reporting the last result as UP-TO-DATE or FROM-CACHE
+    inputs.files(fileTree(rootProject.file("../tests/fixtures")) { include("*.json") })
+        .withPropertyName("parityFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
+    for (v in listOf("TRANSFERNER_WARNING_PARITY", "TRANSFERNER_BOX_PARITY", "TRANSFERNER_NEW_CATALOG")) {
+        val p = System.getenv(v).orEmpty()
+        inputs.property(v, p)
+        if (p.isNotEmpty() && file(p).isFile) inputs.file(p).withPropertyName("$v.file").withPathSensitivity(PathSensitivity.ABSOLUTE)
+    }
     testLogging { showStandardStreams = true }
 }

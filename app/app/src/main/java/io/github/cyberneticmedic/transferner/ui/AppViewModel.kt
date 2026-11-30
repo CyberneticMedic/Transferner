@@ -24,23 +24,28 @@ import io.github.cyberneticmedic.transferner.core.ForageScorer
 import io.github.cyberneticmedic.transferner.core.HoldDetector
 import io.github.cyberneticmedic.transferner.core.TextIndex
 import io.github.cyberneticmedic.transferner.core.Tier
+import io.github.cyberneticmedic.transferner.core.SpeciesModels
+import io.github.cyberneticmedic.transferner.core.SpeciesRunner
+import io.github.cyberneticmedic.transferner.core.carryCaution
 import io.github.cyberneticmedic.transferner.core.cautionCandidates
+import io.github.cyberneticmedic.transferner.core.sameSpeciesList
 import io.github.cyberneticmedic.transferner.data.WalkRecorder
 import io.github.cyberneticmedic.transferner.data.BundleFiles
 import io.github.cyberneticmedic.transferner.data.BundleRepository
 import io.github.cyberneticmedic.transferner.data.DeviceProfile
+import io.github.cyberneticmedic.transferner.data.DownloadController
+import io.github.cyberneticmedic.transferner.data.DownloadService
+import io.github.cyberneticmedic.transferner.data.Downloads
 import io.github.cyberneticmedic.transferner.data.LogEntry
 import io.github.cyberneticmedic.transferner.data.ObservationLog
 import io.github.cyberneticmedic.transferner.data.Prefs
 import io.github.cyberneticmedic.transferner.data.Servers
-import io.github.cyberneticmedic.transferner.data.Progress
 import io.github.cyberneticmedic.transferner.ml.AccelChoice
 import io.github.cyberneticmedic.transferner.ml.LiveDetector
 import io.github.cyberneticmedic.transferner.ml.SpeciesIdentifier
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,9 +71,12 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
+/**
+ * The installed bundle. A running download is not a bundle state any more (D-051): its progress is
+ * [AppViewModel.download], and the installed bundle stays Ready (and complete on disk) until the download commits.
+ */
 sealed interface BundleState {
     data object Missing : BundleState
-    data class Downloading(val p: Progress?) : BundleState
     data class Failed(val message: String) : BundleState
     data class Ready(val files: BundleFiles) : BundleState
 }
@@ -139,14 +147,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Each model is created and run on its own thread (LiteRT GPU contexts are thread-bound). */
     val detectorExecutor = Executors.newSingleThreadExecutor { Thread(it, "detector") }
     private val speciesExecutor = Executors.newSingleThreadExecutor { Thread(it, "species") }
-    private val speciesDispatcher = speciesExecutor.asCoroutineDispatcher()
 
     private var env: Environment? = null
     @Volatile private var detector: LiveDetector? = null
-    private var identifier: SpeciesIdentifier? = null
-    /** The bundle [identifier] was built from; both are set and read only on the species thread. */
-    private var identifierFiles: BundleFiles? = null
-    private var speciesLoaded = CompletableDeferred<Boolean>()
+
+    /** What a species model was loaded for: its bundle and that bundle's capture rules, read together with the model. */
+    private class SpeciesContext(val files: BundleFiles, val rules: CaptureRules)
+    /**
+     * The species model, its bundle and rules (D-051): one generation per loadModels, so a stale load or retry never
+     * replaces a newer one, and an identification uses the model, catalog, traits and tuning of one bundle.
+     */
+    private val speciesRunner = SpeciesRunner<SpeciesIdentifier, SpeciesContext, Plan>(speciesExecutor,
+        open = { c, p -> openSpecies(c.files, p) },
+        retryPlan = { c, p, e -> speciesFailed(c.files, p, e) },
+        onOpened = { c, p, s -> speciesOpened(c.files, p, s) })
 
     val screen = MutableStateFlow(Screen.SETUP)
     val bundle = MutableStateFlow<BundleState>(BundleState.Missing)
@@ -192,43 +206,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var verifying = false
     private var lastSavedFrame = 0L
     @Volatile private var lastUpright: Bitmap? = null
-    /** Capture rules (levels, banner, second photo) for the installed bundle. */
+    /**
+     * Capture rules (levels, banner, second photo) of the bundle in use, for screens. An identification uses the rules
+     * stored with the species model that ran (SpeciesRunner's slot), never this field (D-051).
+     */
     @Volatile var rules: CaptureRules? = null
         private set
     /** Set while the user takes a second photo of the same plant for [secondFor]. */
     val secondFor = MutableStateFlow<IdResult?>(null)
+
+    /** The model download (DownloadService); it can outlive this ViewModel, and one started earlier shows here too. */
+    val download: StateFlow<DownloadController.State> = Downloads.state
+    /** A finished download older than this ViewModel is not handled again: init's repo.load() reads current.txt. */
+    private var handledSeq = DownloadController.seqOf(Downloads.state.value) ?: -1L
+    private val started = StartedTracker(app) { onStart?.let { onStart = null; it() } }
+    /** Work deferred until an activity is started again (main thread only). */
+    private var onStart: (() -> Unit)? = null
 
     init {
         viewModelScope.launch {
             device.value = withContext(Dispatchers.Default) { DeviceProfile.read(app, runCatching { environment() }.getOrNull()) }
             val files = withContext(Dispatchers.IO) { runCatching { repo.load() }.getOrNull() }
             recoverFromCrash(files)
-            if (files != null && bundle.value is BundleState.Missing) {      // not if Setup started a download meanwhile
+            // whatever the download is doing: the installed bundle stays complete until its commit (D-051), so the
+            // app reopened during a download (after Back, a swipe from Recents or a kill) has its models at once
+            if (files != null && inUse.value == null) {
                 bundle.value = BundleState.Ready(files)
                 val p = plan.value
                 if (p != null && p.speciesVariant != files.variant) {
                     neededVariant.value = p.speciesVariant              // a fallback picked a variant not on the phone yet
                     screen.value = Screen.SETUP
-                } else {
+                } else if (screen.value == Screen.SETUP) {
                     screen.value = Screen.LIVE
                 }
                 loadModels(files)
             }
             checkUpdates(silent = true)
         }
+        // the Downloads collector starts in the last init block, once every property is initialised
     }
 
     /** The bundle server in use this session: the home network or the tailnet (Servers), null until one answered. */
     val serverInUse = MutableStateFlow<String?>(null)
 
     /** Blocking: a reachable bundle server, [prefer] first, then the home network, then the tailnet. */
-    private fun reachable(prefer: String = prefs.server): String {
-        val tried = Servers.candidates(prefer)
-        val s = Servers.firstReachable(tried)
-            ?: throw java.io.IOException("no bundle server answered (tried ${tried.joinToString()}); away from home, turn on Tailscale")
-        serverInUse.value = s
-        return s
-    }
+    private fun reachable(prefer: String = prefs.server): String =
+        DownloadController.reachableServer(prefer).also { serverInUse.value = it }
 
     /** App (app.json) and model bundle (latest.json) updates on the home server. Silent: no message when offline. */
     fun checkUpdates(silent: Boolean = false) {
@@ -269,9 +292,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The intent to start: the system installer, or first the one-time "allow installs from this app" screen. */
+    /**
+     * The intent to start: the system installer, or first the one-time "allow installs from this app" screen. Null
+     * while a model download runs: installing replaces the app and kills its process, download service included
+     * (D-051 review), so the install waits until the download has finished or been cancelled.
+     */
     fun installIntent(): android.content.Intent? {
         val ready = appUpdate.value as? UpdateState.Ready ?: return null
+        if (Downloads.running) {
+            message.value = "A model download is running. Installing the app update now would stop it; install when it has finished."
+            return null
+        }
         return if (updater.canInstall()) updater.installIntent(ready.apk) else updater.allowInstallsIntent()
     }
 
@@ -291,20 +322,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------------- planning & fallback
-    /** The plan for this phone given the server's variants: the stored one (it may be a fallback) or a fresh one. */
-    private fun planFor(models: io.github.cyberneticmedic.transferner.core.SpeciesModels): Plan {
-        val stored = plan.value
-        if (stored != null && models[stored.speciesVariant] != null) return stored
-        val d = device.value ?: DeviceProfile.read(getApplication(), runCatching { environment() }.getOrNull())
-        return DevicePlanner.plan(d, models.variants).also { setPlan(it) }
-    }
-
     private fun setPlan(p: Plan) {
         prefs.plan = p
         plan.value = p
     }
 
-    /** A native crash leaves prefs.pending set: step the plan down instead of crashing the same way again. */
+    /**
+     * A native crash leaves prefs.pending set: step the plan down instead of crashing the same way again. Since D-051
+     * the process's last exit reason (API 30+) is checked first: a kill that says nothing about the model (Task
+     * Manager Stop, an app update, a low-memory kill while the app was in the background) clears the flags and
+     * changes nothing. A crash, or a low-memory kill while the app was on screen, still steps down.
+     */
     private fun recoverFromCrash(files: BundleFiles?) {
         val legacy = prefs.pending
         val det = prefs.pendingDetector
@@ -312,6 +340,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.pending = null; prefs.pendingDetector = null; prefs.pendingSpecies = null
         // the species model is the heavy one: if both flags were set, it is the likelier cause
         val pending = spc?.let { "species:$it" } ?: det?.let { "detector:$it" } ?: legacy ?: return
+        val exit = lastExit()
+        if (exit != null && !ExitPolicy.blamesModel(exit.first, exit.second)) return
         when {
             pending.startsWith("detector:") -> {
                 prefs.detectorAccel = AccelChoice.CPU
@@ -331,12 +361,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** (reason, importance) of this app's last process exit (ApplicationExitInfo, API 30+), or null if unknown. */
+    private fun lastExit(): Pair<Int, Int>? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        val app = getApplication<Application>()
+        return runCatching {
+            app.getSystemService(android.app.ActivityManager::class.java)
+                ?.getHistoricalProcessExitReasons(app.packageName, 0, 1)?.firstOrNull()?.let { it.reason to it.importance }
+        }.getOrNull()
+    }
+
     /**
-     * Model changes in Settings need the installed bundle. While a download runs (it moves files out of the
-     * installed directory) they wait, with [busyMessage] shown instead of nothing happening.
+     * Model changes in Settings need the installed bundle. While a download runs (its commit moves files between the
+     * version directories) they wait, with [busyMessage] shown instead of nothing happening.
      */
-    private fun readyOrSay(busyMessage: String = "A model download is running; try again when it has finished."): BundleFiles? =
-        (bundle.value as? BundleState.Ready)?.files ?: null.also { message.value = busyMessage }
+    private fun readyOrSay(busyMessage: String = "A model download is running; try again when it has finished."): BundleFiles? {
+        if (Downloads.running) { message.value = busyMessage; return null }
+        return (bundle.value as? BundleState.Ready)?.files ?: null.also { message.value = "No complete model bundle is installed; download it in Setup." }
+    }
 
     /** Re-profile the phone and re-plan (Settings). Clears the detector benchmark so it runs again. */
     fun replan() {
@@ -364,38 +406,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------------------------ download
-    fun download(server: String) {
+    /**
+     * Setup's Download button. Starts DownloadService at once, inside the tap (the app is visible, so Android allows
+     * a foreground service; the server probe runs in the service's job, D-051 review). Returns false when it did not
+     * start (the reason is in [message]). Nothing here holds the ViewModel: the request can outlive it.
+     */
+    fun download(server: String): Boolean {
         prefs.server = server
-        bundle.value = BundleState.Downloading(null)
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    repo.download(reachable(server), { models -> planFor(models).speciesVariant }, updater.currentVersionCode) {
-                        bundle.value = BundleState.Downloading(it)
-                    }
-                }
-                val files = withContext(Dispatchers.IO) { repo.load() } ?: error("bundle incomplete after download")
-                bundle.value = BundleState.Ready(files)
-                neededVariant.value = null
-                bundleUpdate.value = null
-                // from Setup, go live; if the user went back to the camera or a result meanwhile, stay there
-                if (screen.value == Screen.SETUP) { history.clear(); screen.value = Screen.LIVE }
-                else message.value = "New models installed (${files.manifest.version})."
-                loadModels(files)
-            } catch (e: Exception) {
-                // the installed bundle is untouched by a failed update (BundleRepository moves its files back), so
-                // keep it Ready: Settings and reloads stay usable. Only a phone with no working bundle shows Failed.
-                val back = withContext(Dispatchers.IO) { runCatching { repo.load() }.getOrNull() }
-                if (back != null) {                                    // Setup shows the reason in the message
-                    bundle.value = BundleState.Ready(back)
-                    message.value = "Model download failed (${e.message ?: e}). Still using models ${back.manifest.version}."
-                    if (inUse.value == null) {                         // Download was tapped before startup loaded them
-                        if (screen.value == Screen.SETUP && neededVariant.value == null) { history.clear(); screen.value = Screen.LIVE }
-                        loadModels(back)
-                    }
-                } else bundle.value = BundleState.Failed(e.message ?: e.toString())
+        val app = getApplication<Application>()
+        val req = DownloadController.Request(File(app.filesDir, "bundle"), server, updater.currentVersionCode,
+            resolve = DownloadController::reachableServer, choose = variantChooser(app, prefs, device))
+        val why = Downloads.start(req) { DownloadService.start(app) }
+        if (why != null) message.value = why
+        return why == null
+    }
+
+    fun cancelDownload() = Downloads.cancel()
+
+    private var planVariantSeen: String? = null
+
+    /** Follows [Downloads] (also a download an earlier ViewModel started); main thread. */
+    private suspend fun onDownload(s: DownloadController.State) {
+        when (s) {
+            is DownloadController.State.Idle -> {}
+            is DownloadController.State.Running -> {
+                s.server?.let { if (serverInUse.value != it) serverInUse.value = it }
+                // the download plans the variant itself (variantChooser): show that plan in Setup
+                val v = s.p?.variant?.takeIf { it.isNotEmpty() }
+                if (v != null && v != planVariantSeen) { planVariantSeen = v; plan.value = prefs.plan }
             }
+            is DownloadController.State.Done -> if (s.seq != handledSeq) { handledSeq = s.seq; downloaded(s) }
+            is DownloadController.State.Failed -> if (s.seq != handledSeq) { handledSeq = s.seq; downloadFailed(s) }
         }
+    }
+
+    private suspend fun downloaded(s: DownloadController.State.Done) {
+        serverInUse.value = s.server
+        plan.value = prefs.plan
+        val files = withContext(Dispatchers.IO) { runCatching { repo.load() }.getOrNull() }
+        if (files == null) {
+            message.value = "The model download finished but the bundle did not load. Tap Download to try again."
+            if (inUse.value == null) bundle.value = BundleState.Failed("bundle incomplete after download")
+            return
+        }
+        bundle.value = BundleState.Ready(files)
+        neededVariant.value = null
+        bundleUpdate.value = null
+        // from Setup, go live; if the user went back to the camera or a result meanwhile, stay there
+        if (screen.value == Screen.SETUP) { history.clear(); screen.value = Screen.LIVE }
+        else message.value = "New models installed (${files.manifest.version})."
+        val cur = inUse.value
+        val same = cur != null && cur.manifest.version == files.manifest.version && cur.variant == files.variant &&
+            cur.detector.model == files.detector.model && cur.dir == files.dir
+        // a download that finished in the background loads (and benchmarks) when the app is next on screen, not
+        // under background CPU limits where a low-memory kill would look like a model crash (D-051 review)
+        if (!same) whenStarted { loadModels(files) }
+    }
+
+    private suspend fun downloadFailed(s: DownloadController.State.Failed) {
+        // the installed bundle is untouched by a failed update (BundleRepository moves files only at its commit, and
+        // back if the commit fails), so keep it Ready: Settings and reloads stay usable. Only a phone with no working
+        // bundle shows Failed.
+        val back = withContext(Dispatchers.IO) { runCatching { repo.load() }.getOrNull() }
+        if (back != null) {
+            bundle.value = BundleState.Ready(back)
+            message.value = if (s.cancelled) "Model download cancelled. Still using models ${back.manifest.version}."
+                else "Model download failed (${s.message}). Still using models ${back.manifest.version}."
+            if (inUse.value == null) {                                 // Download was tapped before startup loaded them
+                if (screen.value == Screen.SETUP && neededVariant.value == null) { history.clear(); screen.value = Screen.LIVE }
+                whenStarted { if (inUse.value == null) loadModels(back) }
+            }
+        } else bundle.value = BundleState.Failed(s.message)
+    }
+
+    /** Runs [block] now if an activity is started, else at the next start (only the latest such block). */
+    private fun whenStarted(block: () -> Unit) {
+        if (started.isStarted) block() else onStart = block
     }
 
     // ------------------------------------------------------------------------------------- models
@@ -407,6 +493,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val idx = warnIndex ?: io.github.cyberneticmedic.transferner.core.WarningIndex(files.catalog).also { warnIndex = it }
         return IntArray(files.detector.genera.size) { g ->
             idx.warnLevel(files.detector.genera[g], files.detector.families[files.detector.familyOf[g]])
+        }
+    }
+
+    /** Walk-mode buzz level per detector genus (WarningIndex.buzzLevel: human-scoped sources only, D-051 user
+     *  decision 4), paired with the genusWarn array of the detector it was computed for (not the detector itself, so a
+     *  closed one is not kept), so a detector swap never reads another's genera. */
+    @Volatile private var walkBuzz: Pair<IntArray, IntArray>? = null
+
+    private fun genusBuzz(files: BundleFiles): IntArray {
+        val idx = warnIndex ?: io.github.cyberneticmedic.transferner.core.WarningIndex(files.catalog).also { warnIndex = it }
+        return IntArray(files.detector.genera.size) { g ->
+            idx.buzzLevel(files.detector.genera[g], files.detector.families[files.detector.familyOf[g]])
         }
     }
 
@@ -431,12 +529,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // capture rules belong to this bundle and must not wait for (or depend on) the live detector
         val idx = io.github.cyberneticmedic.transferner.core.WarningIndex(files.catalog)
         warnIndex = idx
-        rules = CaptureRules(files.catalog, idx, files.tuning)
+        val ru = CaptureRules(files.catalog, idx, files.tuning)
+        rules = ru
         rebuildForage(files)
         models.value = ModelStatus(detector = "loading…", species = "loading…")
-        if (speciesLoaded.isCompleted) speciesLoaded = CompletableDeferred()
         detectorExecutor.execute { loadDetector(files, p) }
-        speciesExecutor.execute { loadSpecies(files, p) }
+        // the rules travel with the species model they belong to (D-051): built here, used by that model's runs only
+        speciesRunner.load(SpeciesContext(files, ru), p)
     }
 
     /** Detector runtime: the user's choice, or (AUTO) the faster of GPU and CPU measured on this phone once. */
@@ -493,7 +592,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.pendingDetector = null
             }
             focus.value?.let { id -> d.focusBias = files.focus?.bias(id, files.detector.genera.size) }
-            d.genusWarn = genusWarn(files)
+            val warn = genusWarn(files)
+            d.genusWarn = warn
+            walkBuzz = warn to genusBuzz(files)
             detector = d
             models.update { it.copy(detector = "${d.accelerator}${if (d.accelerator == "CPU") " ×${d.threads}" else ""} · " +
                 "${files.detector.size} px · loaded in ${d.loadMs} ms" +
@@ -515,48 +616,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return t.sorted()[t.size / 2]
     }
 
-    private fun loadSpecies(files: BundleFiles, p: Plan) {
-        try {
-            identifier?.close(); identifier = null; identifierFiles = null
-            val meta = files.species
-            val runtime = if (meta.accelerator == "GPU") p.speciesRuntime else Runtime.CPU
-            val avail = DeviceProfile.availMb(getApplication())
-            val need = meta.bytes / (1024 * 1024) + 400
-            if (avail < need) message.value = "Low memory: $avail MB free, the species model needs about $need MB. Close other apps if identification fails."
-            models.update { it.copy(species = "preparing ${meta.id} on ${runtime.name}…") }
-            val head = SpeciesHead(files.head, File(files.dir, files.head.file).readBytes())
-            val cache = if (runtime == Runtime.CPU) File(xnnCache, "${files.manifest.version}-${meta.id}.xnn") else null
-            prefs.pendingSpecies = "load"
-            val text = files.head.textFile?.let { f -> File(files.dir, f).takeIf { it.exists() } }?.let {
-                TextIndex(it.readBytes(), files.catalog.species.size, files.head.textDim)
-            }
-            val s = try {
-                SpeciesIdentifier(files.dir, meta, head, files.catalog, runtime, p.speciesThreads, cache, environment(), text)
-            } finally {
-                prefs.pendingSpecies = null
-            }
-            identifier = s
-            identifierFiles = files
-            models.update { it.copy(
-                species = "${meta.label} · ${s.accelerator}, ${p.speciesThreads} threads · loaded in ${s.loadMs} ms" + if (s.usedCache) " (weight cache)" else "",
-                speciesReady = true) }
-            speciesLoaded.complete(true)
-        } catch (e: Throwable) {
-            val next = DevicePlanner.fallback(p, files.speciesModels.variants)
-            models.update { it.copy(species = "failed: ${e.message}", error = e.toString()) }
-            if (next != null && next.speciesVariant == files.variant) {
-                // retry on the same file (fewer threads): the retry completes speciesLoaded. 0.7.1 completed it
-                // with false first, so a retry that loaded fine still failed every identification until restart.
-                setPlan(next)
-                speciesExecutor.execute { loadSpecies(files, next) }
-                return
-            }
-            speciesLoaded.complete(false)
-            if (next != null) {
-                setPlan(next)
-                neededVariant.value = next.speciesVariant; message.value = "Species model failed (${e.message}). Next: ${next.reason}."
-            }
+    /** SpeciesRunner's loader (species thread): the model for [files] with plan [p], or an exception. */
+    private fun openSpecies(files: BundleFiles, p: Plan): SpeciesIdentifier {
+        val meta = files.species
+        val runtime = if (meta.accelerator == "GPU") p.speciesRuntime else Runtime.CPU
+        val avail = DeviceProfile.availMb(getApplication())
+        val need = meta.bytes / (1024 * 1024) + 400
+        if (avail < need) message.value = "Low memory: $avail MB free, the species model needs about $need MB. Close other apps if identification fails."
+        models.update { it.copy(species = "preparing ${meta.id} on ${runtime.name}…") }
+        val head = SpeciesHead(files.head, File(files.dir, files.head.file).readBytes())
+        val cache = if (runtime == Runtime.CPU) File(xnnCache, "${files.manifest.version}-${meta.id}.xnn") else null
+        prefs.pendingSpecies = "load"
+        val text = files.head.textFile?.let { f -> File(files.dir, f).takeIf { it.exists() } }?.let {
+            TextIndex(it.readBytes(), files.catalog.species.size, files.head.textDim)
         }
+        return try {
+            SpeciesIdentifier(files.dir, meta, head, files.catalog, runtime, p.speciesThreads, cache, environment(), text)
+        } finally {
+            prefs.pendingSpecies = null
+        }
+    }
+
+    private fun speciesOpened(files: BundleFiles, p: Plan, s: SpeciesIdentifier) {
+        models.update { it.copy(
+            species = "${files.species.label} · ${s.accelerator}, ${p.speciesThreads} threads · loaded in ${s.loadMs} ms" + if (s.usedCache) " (weight cache)" else "",
+            speciesReady = true) }
+    }
+
+    /**
+     * SpeciesRunner's failure handler, for the current load only (a stale one never steps the plan down): the plan to
+     * retry the same files with (fewer threads), or null when this load has failed. The retry's result is the load's
+     * result (0.7.1 reported false first, so a retry that loaded fine still failed every identification).
+     */
+    private fun speciesFailed(files: BundleFiles, p: Plan, e: Throwable): Plan? {
+        models.update { it.copy(species = "failed: ${e.message}", error = e.toString()) }
+        // a download's commit moved or deleted this bundle's files during the load: not this phone's fault, so no
+        // step-down; the finished download loads the new bundle
+        if (Downloads.running || !File(files.dir, files.species.model).exists()) return null
+        val next = DevicePlanner.fallback(p, files.speciesModels.variants)
+        if (next != null && next.speciesVariant == files.variant) { setPlan(next); return next }
+        if (next != null) {
+            setPlan(next)
+            neededVariant.value = next.speciesVariant; message.value = "Species model failed (${e.message}). Next: ${next.reason}."
+        }
+        return null
     }
 
     @Synchronized private fun environment(): Environment = env ?: Environment.create().also { env = it }
@@ -668,7 +771,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val acc = accumulator
             var startAlert = -1
             // alert candidates only when BioCLIP can check them now (0.6 review: unchecked ones were locked out)
-            if (walk.value && fs != null && acc != null && !verifying && identifier != null && speciesLoaded.isCompleted)
+            if (walk.value && fs != null && acc != null && !verifying && speciesRunner.ready)
                 startAlert = acc.update(fs.alert, fs.alertGenus, now)
             live.value = LiveFrame(r, up.width, up.height, d.lastMs, d.lastPreMs, fs, acc?.smoothed ?: 0f)
             lastUpright = up
@@ -690,14 +793,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     recorder.line(line)
                     if (now - lastSavedFrame >= 1000) { lastSavedFrame = now; recorder.frame(jpeg(up, 70), now) }
                 }
-                // serious-toxic haptic: smoothed mass of genera holding a serious cited toxic species (D-038 genera)
-                val gw = d.genusWarn
+                // serious-toxic haptic (D-038 genera): smoothed mass of genera whose BUZZ level is 2, a serious cited
+                // toxic species by the human-scoped sources only (D-051 user decision 4). The on-screen walk text
+                // (toxicNow, "poisonous genus in view") keeps the live level (d.genusWarn == 2, USDA's people-or-
+                // livestock ratings included), as the live warning row does: only the vibration is human-only.
+                val warn = d.genusWarn
+                val gb = walkBuzz?.takeIf { it.first === warn }?.second
                 val ps = r.rawPs
-                if (gw != null && ps != null && r.presence >= tuning.presenceWarn) {
-                    var m = 0f
-                    for (g in ps.indices) if (gw[g] == 2) m += ps[g]
-                    val hit = toxicHold?.update(m, now) == true
-                    toxicNow.value = m >= tuning.toxicHaptic
+                if (warn != null && ps != null && warn.size == ps.size && r.presence >= tuning.presenceWarn) {
+                    var shown = 0f
+                    var buzzMass = 0f
+                    for (g in ps.indices) {
+                        if (warn[g] == 2) shown += ps[g]
+                        if (gb != null && gb[g] == 2) buzzMass += ps[g]
+                    }
+                    toxicNow.value = shown >= tuning.toxicHaptic
+                    val hit = gb != null && toxicHold?.update(buzzMass, now) == true
                     if (hit && prefs.walkHaptics) buzz(longArrayOf(0, 450))
                 }
                 if (startAlert >= 0 && files != null && fs != null) onAlert(startAlert, fs.alert, r, files, now)
@@ -741,23 +852,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val frameName = if (prefs.recordWalks) recorder.frame(jpeg(up, 85), now, "-alert") else null
         viewModelScope.launch {
             try {
-                val id = if (speciesLoaded.isCompleted && identifier != null) withContext(speciesDispatcher) {
-                    prefs.pendingSpecies = "run"
-                    try { identifier?.identify(pixels, w, h) } finally { prefs.pendingSpecies = null }
+                // the species model, its catalog and its rules from one slot (D-051): the live frame's bundle (files)
+                // can differ from the species model's right after a download
+                val run = if (speciesRunner.ready) speciesRunner.use { sl ->
+                    sl?.let {
+                        prefs.pendingSpecies = "run"
+                        try { it.context to it.model.identify(pixels, w, h) } finally { prefs.pendingSpecies = null }
+                    }
                 } else null
+                val id = run?.second
                 var gp = 0f
                 var top = ""
                 var confirmed = false
-                if (id != null) {
+                if (run != null && id != null) {
                     // confirm on the genus' cited edible or conditional species (D-045), not the whole genus: a
                     // Bradford pear must not buzz as "pear"
-                    val ru = rules
-                    val edible = { i: Int -> ru?.summary(i)?.let { it.edibleParts.isNotEmpty() || it.conditionalParts.isNotEmpty() } ?: true }
-                    for (s in files.catalog.species) if (s.genus == genus && edible(s.i)) gp += id.probs[s.i]
+                    val ru = run.first.rules
+                    val cat = run.first.files.catalog
+                    val edible = { i: Int -> ru.summary(i).let { it.edibleParts.isNotEmpty() || it.conditionalParts.isNotEmpty() } }
+                    for (s in cat.species) if (s.genus == genus && edible(s.i)) gp += id.probs[s.i]
                     val i1 = io.github.cyberneticmedic.transferner.core.Detections.topK(id.probs, 1)[0]
-                    val s1 = files.catalog.species[i1]
+                    val s1 = cat.species[i1]
                     top = "${s1.name} ${pct(id.probs[i1])}"
-                    confirmed = gp >= files.tuning.verifyGenusP || (s1.genus == genus && edible(i1))
+                    confirmed = gp >= run.first.files.tuning.verifyGenusP || (s1.genus == genus && edible(i1))
                 }
                 val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
                 val a = WalkAlert(now, clock, genus, info?.label?.ifBlank { genus } ?: genus, score, confirmed, top, gp, window, frameName, info?.note.orEmpty())
@@ -840,10 +957,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ringNow = if (fromCamera) synchronized(ring) { ring.joinToString(",", "[", "]") } else "[]"
         viewModelScope.launch {
             try {
-                if (!speciesLoaded.await()) error("the species model could not be loaded: ${models.value.species}")
+                if (!speciesRunner.await()) error("the species model could not be loaded: ${models.value.species}")
                 busy.value = "Identifying…" + (estimate()?.let { " (about $it s on this phone)" } ?: "")
                 val first = secondFor.value
-                val r = withContext(speciesDispatcher) {
+                var note: String? = null
+                val r = speciesRunner.use { cur ->
+                    // model, bundle and capture rules from one slot, read once (D-051): a download that finishes during
+                    // this identification queues its model behind it and cannot swap the rules underneath
+                    val sl = cur ?: error("the species model is not loaded")
                     val t0 = System.nanoTime()
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
@@ -856,27 +977,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val pixels = IntArray(bmp.width * bmp.height)
                     bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                     prefs.pendingSpecies = "run"
-                    val src = identifierFiles                      // the bundle of the model that runs now
-                    val id = try { identifier!!.identify(pixels, bmp.width, bmp.height) } finally { prefs.pendingSpecies = null }
+                    val src = sl.context.files                     // the bundle of the model that runs now
+                    val ru = sl.context.rules                      // and its rules: catalog, traits, tuning
+                    val id = try { sl.model.identify(pixels, bmp.width, bmp.height) } finally { prefs.pendingSpecies = null }
                     lastIdMs = id.timing.modelMs
                     val shown = scaled(bmp, 1080)
                     val out = ByteArrayOutputStream()
                     shown.compress(Bitmap.CompressFormat.JPEG, 88, out)
-                    val ru = rules ?: error("capture rules not ready")
-                    val a1 = ru.analyze(id.probs, id.text)
-                    if (first?.analysis != null) {
-                        val fused = CaptureRules.fuse(first.analysis.probs, id.probs)
+                    var a1 = ru.analyze(id.probs, id.text)
+                    val firstAnalysis = first?.analysis
+                    // fuse only over one species list: new models with another list may have come in between the photos
+                    val sameList = first?.source?.let { sameSpeciesList(it.catalog, src.catalog) } ?: true
+                    if (first != null && firstAnalysis != null && sameList) {
+                        val fused = CaptureRules.fuse(firstAnalysis.probs, id.probs)
                         val text = listOfNotNull(first.text, id.text).maxOrNull()
                         var a = ru.analyze(fused, text, photos = 2)
-                        a = a.copy(caution = io.github.cyberneticmedic.transferner.core.Caution.union(listOf(a.caution, first.analysis.caution, a1.caution)))
+                        a = a.copy(caution = io.github.cyberneticmedic.transferner.core.Caution.union(listOf(a.caution, firstAnalysis.caution, a1.caution)))
                         first.copy(top = a.top, modelMs = first.modelMs + id.timing.modelMs, totalMs = first.totalMs + (System.nanoTime() - t0) / 1e6f,
                             analysis = a, text = text, secondPhoto = shown, secondJpeg = out.toByteArray(), saved = false,
-                            source = src ?: first.source)
+                            source = src)
                     } else {
+                        if (first != null && firstAnalysis != null) {
+                            // identified on its own; the first photo's banner is kept (D-038: never drop a warning shown)
+                            val carried = carryCaution(firstAnalysis.caution, src.catalog) { ru.summary(it) }
+                            a1 = a1.copy(caution = io.github.cyberneticmedic.transferner.core.Caution.union(listOf(a1.caution, carried)))
+                            note = "New models were installed between the two photos, so this photo is identified on its own" +
+                                if (carried.show) "; the first photo's caution is kept." else "."
+                        }
                         IdResult(shown, out.toByteArray(), a1.top, id.timing.modelMs, (System.nanoTime() - t0) / 1e6f,
                             analysis = a1, text = id.text, liveRing = ringNow, source = src)
                     }
                 }
+                note?.let { message.value = it }
                 secondFor.value = null
                 result.value = r
                 go(Screen.RESULT)
@@ -988,14 +1120,95 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val files = inUse.value ?: return null
         val rel = s.thumb?.file ?: return null
         val f = File(files.dir, rel)
-        // during an update to a new version the unchanged thumbnails sit in the directory being downloaded
+        // right after a download committed, before the new models are loaded, the thumbnails sit in the new directory
         return if (f.exists()) f else files.dir.parentFile?.listFiles()?.map { File(it, rel) }?.firstOrNull { it.exists() } ?: f
     }
 
+    // last, once every property above is initialised: Downloads.state replays its value to the collector at once
+    init {
+        viewModelScope.launch { Downloads.state.collect { onDownload(it) } }
+    }
+
     override fun onCleared() {
+        started.close()
         runCatching { recorder.stop() }
-        detectorExecutor.execute { detector?.close() }
-        speciesExecutor.execute { identifier?.close() }
+        runCatching { detectorExecutor.execute { detector?.close() } }
+        speciesRunner.close()
         detectorExecutor.shutdown(); speciesExecutor.shutdown()
     }
+}
+
+/**
+ * Whether an activity of this app is started (on screen), from the activity callbacks; no lifecycle-process
+ * dependency. The ViewModel is created by a composing (so started) activity; the process importance confirms it.
+ */
+private class StartedTracker(private val app: Application, private val onStarted: () -> Unit) : Application.ActivityLifecycleCallbacks {
+    private var count = if (onScreen(app)) 1 else 0
+    val isStarted: Boolean get() = count > 0
+
+    init { app.registerActivityLifecycleCallbacks(this) }
+    fun close() = app.unregisterActivityLifecycleCallbacks(this)
+
+    override fun onActivityStarted(activity: android.app.Activity) { count++; if (count == 1) onStarted() }
+    override fun onActivityStopped(activity: android.app.Activity) { count = (count - 1).coerceAtLeast(0) }
+    override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+    override fun onActivityResumed(activity: android.app.Activity) {}
+    override fun onActivityPaused(activity: android.app.Activity) {}
+    override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+    override fun onActivityDestroyed(activity: android.app.Activity) {}
+
+    private companion object {
+        fun onScreen(app: Application): Boolean = runCatching {
+            val i = android.app.ActivityManager.RunningAppProcessInfo().also { android.app.ActivityManager.getMyMemoryState(it) }
+            i.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                i.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        }.getOrDefault(true)
+    }
+}
+
+/**
+ * Which process exits blame a model that was loading or running (D-035's step-down, refined in D-051). The flags
+ * prefs.pending* say a native load or run was in progress; the exit reason says whether that load could have
+ * killed the app. A crash or ANR always counts. A low-memory or unexplained kill counts only when the app was on
+ * screen (the model's own allocation is the likely cause); in the background, or under a foreground service, the
+ * system reclaims memory for other apps. A user stop (Task Manager, force stop), an app update or a permission
+ * change never counts.
+ */
+internal object ExitPolicy {
+    fun blamesModel(reason: Int, importance: Int): Boolean = when (reason) {
+        android.app.ApplicationExitInfo.REASON_USER_REQUESTED,
+        android.app.ApplicationExitInfo.REASON_USER_STOPPED,
+        android.app.ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+        android.app.ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+        android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+        android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> false
+        android.app.ApplicationExitInfo.REASON_LOW_MEMORY,
+        android.app.ApplicationExitInfo.REASON_SIGNALED,
+        android.app.ApplicationExitInfo.REASON_OTHER,
+        android.app.ApplicationExitInfo.REASON_FREEZER,
+        android.app.ApplicationExitInfo.REASON_UNKNOWN ->
+            importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        else -> true          // REASON_CRASH, REASON_CRASH_NATIVE, REASON_ANR, REASON_EXIT_SELF, REASON_INITIALIZATION_FAILURE, ...
+    }
+}
+
+/**
+ * The download's variant chooser, outside the ViewModel (the request outlives it): the stored plan, else a fresh
+ * one for the phone's profile. [device] is the ViewModel's flow (holding it does not hold the ViewModel), read when
+ * the chooser runs, after the server probe and three fetches, by which time startup has filled it; if it is still
+ * empty (startup slow, or the ViewModel already cleared) the profile is read now with the GPU probe, as 0.7.2's
+ * planFor did, so a strong-GPU phone that taps Download at once is not planned (and stored) as CPU-only. The plan
+ * it makes is stored, as planFor did before D-051; the ViewModel shows it when the download reports its variant.
+ */
+private fun variantChooser(app: Application, prefs: Prefs, device: StateFlow<DeviceInfo?>): (SpeciesModels) -> String = { models ->
+    val p = DownloadController.planFor(prefs.plan, models) { device.value ?: probedProfile(app) }
+    if (p != prefs.plan) prefs.plan = p
+    p.speciesVariant
+}
+
+/** The phone's profile with the GPU probe, on a LiteRT environment of its own (closed afterwards); blocking. */
+private fun probedProfile(app: Application): DeviceInfo {
+    val env = runCatching { Environment.create() }.getOrNull()
+    return try { DeviceProfile.read(app, env) } finally { runCatching { env?.close() } }
 }

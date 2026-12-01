@@ -689,6 +689,23 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - Val false rectangles per photo rise from 0.290 to 0.293–0.298.
     - This is a bundle tuning value plus a few lines in `Models.kt`; no retrain is needed.
     - The trade (more boxes on plant-free frames) is the user's. Field use is woods and fields by day, where plant-free frames are rare.
+  - **Gates compared at a matched cost** (06:45; float ctl, CPU pass over val: 8,483 plant-free frames, all 1,906 Open Images photos, the 2,563 scene photos plus 3,000 other real photos, 1,557 vegetation frames). "Shows a box" = the gate passes and the top box reaches the 0.25 slider. Columns: by the largest whole plant's share of the frame.
+
+    | Gate | Plant-free | OI <2% | OI 2–10% | OI 10–25% | OI all | iNat <10% | iNat 10–25% | Scenes |
+    |---|---|---|---|---|---|---|---|---|
+    | no gate | 9.54% | 0.79 | 0.88 | 0.91 | 0.85 | 0.97 | 1.00 | 0.99 |
+    | today: top-5 ≥ 0.523 | 0.91% | 0.06 | 0.06 | 0.12 | 0.32 | 0.81 | 0.97 | 0.96 |
+    | top-5 ≥ 0.161 (tuning only) | 2.04% | 0.22 | 0.23 | 0.36 | 0.49 | 0.95 | 1.00 | 0.99 |
+    | top-5 ≥ 0.523 OR top box ≥ 0.8 | 2.05% | 0.23 | 0.40 | 0.52 | 0.52 | 0.88 | 0.99 | 0.97 |
+    | top-5 ≥ 0.4 OR top box ≥ 0.8 | 2.29% | 0.26 | 0.41 | 0.53 | 0.54 | 0.92 | 0.99 | 0.98 |
+    | top-5 ≥ 0.3 OR top box ≥ 0.8 | 2.50% | 0.28 | 0.42 | 0.55 | 0.57 | 0.94 | 1.00 | 0.99 |
+    | presence probe (see below) | 2.04% | 0.54 | 0.65 | 0.67 | 0.66 | 0.89 | 0.95 | 0.97 |
+    | presence probe OR top box ≥ 0.8 | 2.04% | 0.50 | 0.65 | 0.66 | 0.64 | 0.94 | 0.99 | 0.97 |
+    | presence probe OR top box ≥ 0.8 | 2.63% | 0.56 | 0.70 | 0.72 | 0.69 | 0.95 | 0.99 | 0.98 |
+
+    - Lowering today's threshold alone is nearly as good as the OR rule, keeps iNat close-ups better, and needs no app code: `presence_boxes` is a bundle tuning value. The OR rule reaches more 2–25% plants.
+    - The logsumexp and the max of the genus logits are useless as gates: plant-free frames score higher on them than plant photos do (at 0.91%, they pass 0.4% of Open Images photos).
+    - **Presence probe:** a logistic regression on the whole-frame head's 1,280-d hidden layer, fit on train photos (4,000 plant-free, 2,500 iNat, 2,500 Open Images), scored on val. That layer is what a dedicated presence logit would read: one more output row of the head's last 1×1 conv. At equal cost it shows boxes on 66% of Open Images photos against 49–52% for the best tuning, and 54% of those with plants under 2% against 22%. Trained with the network rather than probed afterwards, it can only do better. It needs a training target (any plant against plant-free), an export output and app code, so it belongs in the full retrain.
 - **2. About 30% of val's "small whole plants" are tree-trunk slices.**
   - 5,593 'a tree' boxes (19% of them) are over 3× taller than wide. 4,554 of those touch the top edge, and 4,541 are in the train split.
   - By eye, 22 of 24 random train ones are trunk slices of background trees. BioCLIP crop_p has a median of 0.14 for them, against 0.99 for other tree boxes. They passed the box check (D-046) at rank ≤ 10.
@@ -714,8 +731,52 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **5. INT8 box output clamps shrinkage** (`detector_app.py` export; sidecar `boxes` scale 0.0217, zero point −23).
   - Regressions are limited to [−2.28, 3.26], so a box can never be narrower than 0.634× its anchor. The smallest square box INT8 can draw is 28 px at 448.
   - Audit (150 OI photos): 17% of the float top-300 regressions fall outside the range. For plants under 1%, a box at IoU ≥ 0.5 exists for 33.7% in float and 26.4% in INT8.
-  - Cause: the per-tensor min/max range comes from `--calib` 256 random train photos (`detector_app.py:213`). These are close-ups, so no anchor in them needs the shrinkage a tiny plant needs.
-  - Fixes, in order of preference: calibrate on a mix that includes Open Images and scene photos (the range widens; the step grows a little; no app or NPU change); or keep the regression head's last convs in float; or output float32 `boxes` (the app already reads any output as int8 or float, `Models.kt:74`). Each needs a re-export, the audit's `reg_clamp` check and the app's golden test.
+  - ~~Cause: the calibration photos are close-ups.~~ **Corrected (05:55–06:40):** the calibration photos are not the cause.
+    - A histogram observer on the whole boxes tensor, calibrated on 256 train close-ups, picks [−9.3, 3.5]; with Open Images in the mix it picks [−9.7, 3.5].
+    - The real cause is the export graph. The boxes output joins the 6 levels with one `torch.cat`. The PT2E quantizer's cat rule never fires, because it matches on `source_fn_stack`, which `torch.export` no longer records. So each level keeps its own range: 28×28 [−9.69, 3.67], 14×14 [−3.52, 3.28], …, 1×1 [−2.28, 3.26].
+    - TFLite's CONCATENATION needs one scale, and the converter requantizes every input to the last one's. Seen in the shipped `.tflite`: level 0's tensor (scale 0.0524) is requantized to 0.0217 before the concat. The small-plant level is clamped by the whole-frame level's range.
+  - **Fixed in the export** (`detector_app.py`; default on; `--box-range-last-level` restores the old graph):
+    - The cat sits in a submodule (`BoxCat`). `box_range_over_levels()` gives it one observer shared by its six inputs and its output, as the quantizer's cat rule intends.
+    - The output stays int8, so the app is unchanged. Tests are in `tests/test_detector_live.py`; the PT2E part runs in the export venv.
+  - **Trial export of d046** (`--out-dir` in the scratchpad; nothing staged or published):
+    - Boxes range [−9.46, 3.65], scale 0.0514. The smallest box is 0.15× its anchor, not 0.634×.
+    - On 1,000 test photos: AP50 float 0.6656, INT8 0.6701; genus top-1 −0.4 ± 1.2 pt (n.s.); 14.15 MB.
+    - Open Images val, all 4,869 plants: share with a top-300 box at IoU ≥ 0.5 (shipped / fixed / float). Plants under 0.5% of the frame: 0.105 / 0.135 / 0.146. 0.5–1%: 0.590 / 0.602 / 0.643. 1–2%: 0.688 / 0.696 / 0.761. 2% and larger: equal.
+    - Ranked by float objectness, the fixed INT8 boxes match float in every size band (0.5–1%: 0.650 against 0.643; 1–2%: 0.761 against 0.761). The box precision is fully restored; what remains is objectness (5b).
+- **5b. INT8 objectness runs low, most at level 0** (found 06:30; the shipped graph):
+  - On 500 Open Images val photos, for float's top-300 anchors with objectness ≥ 0.02, the INT8 minus float objectness logit has a median of −0.41 at level 0 (28×28; IQR −0.62 to −0.23). It is −0.21 at level 1 and −0.10 to −0.12 at levels 2–5.
+  - Level 0 keeps 70% of its float top-300 anchors in the INT8 top 300 (89 → 73 per photo); levels 2–5 keep 86–97%. Paired with float boxes, the INT8 objectness alone gives 0.58–0.60 at 0.5–1% and 0.69–0.70 at 1–2%: all of the remaining INT8 small-plant loss.
+  - **Not the cause** (simulated in float, the rest of the graph float):
+    - Level 0's genus logits are the only int8 genus call; the shared classifier runs in float at levels 1–5. Its range [−61.8, 0.00] is the quantizer's zero bound: no photo has a positive level-0 logit. Rounding them, with any calibration, changes nothing.
+    - Level 0's int8 genus weights (per channel), its embedding output and its background logits: each below 0.002 logits.
+    - The histogram observer: the min/max observer is worse (level 0 −0.44, level 1 −0.81; genus top-1 −3.8 pt).
+  - So the shift comes from upstream INT8 noise (backbone or the heads' depthwise layers), and it is uneven across levels.
+  - **Fixed in the export** (`detector_app.py`; default on; `--no-obj-shift` turns it off): per-level bias correction.
+    - The export converts once. It measures each level's median INT8 − float objectness logit over float's top-300 anchors with objectness ≥ 0.02, on the 256 calibration photos plus 128 Open Images train photos (`--obj-shift-oi`). It adds that shift to the level's background-logit bias and quantizes again. The sidecar's `objectness_shift` records the shifts and the residual.
+    - d046 shifts: −0.334, −0.161, −0.073, −0.153, −0.129, −0.156 (levels 0–5). Residual after the second pass: ±0.004.
+    - On Open Images val (300 photos, not used for the fit): level-0 bias −0.41 → −0.07; level-0 anchors in the INT8 top 300 per photo 75.7 → 91.6 (float 91.4).
+    - Trial export, both fixes (1,000 test photos): AP50 float 0.6656, INT8 0.6679; genus top-1 unchanged (the whole-frame head is untouched).
+  - **Both fixes on Open Images val** (all 4,869 plants; share with a top-300 box at IoU ≥ 0.5):
+
+    | Plants at | Shipped INT8 | Fixed INT8 | Float |
+    |---|---|---|---|
+    | <0.5% of the frame | 0.105 | 0.141 | 0.146 |
+    | 0.5–1% | 0.590 | 0.631 | 0.643 |
+    | 1–2% | 0.688 | 0.728 | 0.761 |
+    | 2% and larger | equal | equal | equal |
+
+    - The fixes recover 88%, 77% and 55% of the INT8 loss in these three bands.
+    - App-rule hits (`box_rules.int8_dump`, the app's rules at the 0.25 slider; 4,869 plants):
+
+      | Graph | Hits, no gate | <1% | 1–2% | 2–10% | ≥10% | Drawn boxes | Hits, today's gate |
+      |---|---|---|---|---|---|---|---|
+      | float | 1,254 | 41 | 100 | 325 | 788 | 2,606 | 493 |
+      | shipped INT8 | 1,170 | 34 | 88 | 288 | 760 | 2,292 | 482 |
+      | fixed INT8 | 1,218 | 42 | 99 | 296 | 781 | 2,484 | 490 |
+
+      The fixes win back 48 of the 84 hits that INT8 loses. Under today's gate only 8 show, because the gate hides almost every distant plant (finding 1). The remaining 2–10% gap (296 against 325) is not box availability, which is equal there. It is INT8 noise in scores near the 0.25 and 0.4 thresholds.
+    - Plant-free val (2,000 frames) whose top objectness reaches the 0.25 slider, before the gate: float 8.6%, shipped INT8 6.25%, corrected 7.45%. The phone moves back toward the float graph that every yardstick and threshold is measured on.
+  - Neither fix changes the trained model or the app. Each needs the next export, the bundle's goldens and the app's golden test; publishing needs the user's approval.
 - **6. Anchors.** The only tall anchors (1:2, 1:3) are at each level's main scale, so 15.9% of real boxes and 33% of OI boxes at 64–90 px have no anchor at IoU 0.5 (audit). Most of the zero-anchor small val targets are the trunk slices of 2.
 - **7. Smaller flaws:**
   - The real-photo stream never zooms out while composites are on (`zoom_out=p_comp == 0`): only 4.5% of boxed samples are zoomed out. The median scene GT side is 147 px in training, against 109 px in eval.
@@ -749,6 +810,11 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - m3 = m2 + the trunk slices as ignore regions.
   - m4 = m3 + `--assign atss` (`ops/scripts/ab_atss_d053.sh`, after m3), compared with m3.
 - **Input size so far:** hr640 against ctl on stored val gives Y2a hits +573 and OI +119, but false rectangles +0.14 per photo (+50%). Hits under 10% are +6 (n.s.). hr448 (the matched control) separates size from recipe.
+- **Open Images under the app's gate** (`--oi-presence-a/-b`, CPU presence passes at each arm's own size; scratch tables, not committed). The gate hides about 1,250 of the 1,906 photos for every arm:
+  - hr576 against ctl: hits +125 ungated, but only +30 [+6, +55] gated (516 → 546). False rectangles per gated photo 0.079 → 0.154.
+  - pn against ctl: hits −14 ungated, +5 [−8, +18] gated; false rectangles 0.079 → 0.057.
+  - So most of the size series' Open Images gain lands on photos the phone hides. The app-rule AP50 row ignores the gate in both sets (yardstick flaw 8).
+  - hr720 finished: scene AP50 0.529 and OI AP50 0.275 at step 8,000, against 0.548 and 0.289 for hr576 (training-time val).
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

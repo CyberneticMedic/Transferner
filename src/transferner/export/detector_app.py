@@ -18,6 +18,22 @@ conv of the whole-frame head (and of the window copy) gets +c folded into its bi
 range shrinks to [0, top + c] while softmax, the only thing the app computes from these logits, ignores the shift.
 c = W - (0.5% quantile of the per-frame top logit on the calibration photos), so every genus within W (16) of a
 frame's top stays unclamped; the clamped ones each keep at most e^-16 of the top's probability.
+Box range over all levels (D-053): the boxes output joins the 6 levels' regressions with one torch.cat. The PT2E
+quantizer leaves that cat unannotated (its cat rule matches on source_fn_stack, which torch.export no longer
+records), each level gets its own range, and the TFLite converter, whose CONCATENATION needs one scale for all
+inputs and the output, requantizes every level to the last input's: the 1 x 1 map's [-2.28, 3.26] (d046), while
+the 28 x 28 level's own range is [-9.7, 3.7]. So the INT8 boxes could not shrink below 0.634x their anchor (a
+28 px square at 448), which clamped small plants' boxes. The cat now sits in a submodule (BoxCat, `boxcat`)
+that box_range_over_levels() annotates as the quantizer's cat rule intends: one observer shared by all its inputs
+and its output, so the range covers every level (scale about 0.05 instead of 0.022; the output stays int8 and the
+app is unchanged). --box-range-last-level restores the old graph.
+Objectness shift correction (D-053 5b): INT8 objectness runs below float by a per-level shift (on Open Images val
+the median logit difference over float's top-300 anchors is -0.41 at the 28 x 28 level, -0.21 at 14 x 14, about
+-0.1 above), so small plants' anchors lose their place in the top 300. It comes from upstream INT8 noise, not from
+the head's own outputs. The export converts once, measures each level's median shift on the calibration photos plus
+--obj-shift-oi Open Images train photos (float top-300 anchors with objectness >= 0.02), adds it to that level's
+background-logit bias, and quantises again; the sidecar's objectness_shift keeps the shifts and the residual after
+the second pass. --no-obj-shift turns it off.
 Input as in detector_litert: normalised (1, 3, 320, 320) NCHW; full INT8 has int8 input, so the app quantises
 pixels with a per-channel lookup table built from the sidecar's mean, std, scale and zero point.
 
@@ -60,11 +76,83 @@ def region_grid(h: int) -> tuple[int, int]:
     return h - 2 * s, s
 
 
+class BoxCat(nn.Module):
+    """The boxes output's concatenation over levels, as a named submodule that box_range_over_levels() finds."""
+
+    def forward(self, parts: list[torch.Tensor]) -> torch.Tensor:
+        return torch.cat(parts, 1)
+
+
+def box_range_over_levels(quantizer):
+    """Wraps quantizer.annotate (D-053): after the quantizer's own pass, the cat in AppExport.boxcat gets one
+    observer shared by all its inputs and its output (the input-activation spec on the first input, the others and
+    the output shared with it), so the converter's single CONCATENATION scale covers every level. Returns the
+    quantizer."""
+    from torchao.quantization.pt2e.quantizer import QuantizationAnnotation, SharedQuantizationSpec
+    base = quantizer.annotate
+
+    def annotate(model):
+        model = base(model)
+        act = quantizer.global_config.input_activation
+        hits = 0
+        for n in model.graph.nodes:
+            if n.op == "call_function" and n.target == torch.ops.aten.cat.default and \
+                    any(v[0] == "boxcat" for v in n.meta.get("nn_module_stack", {}).values()):
+                ins = n.args[0]
+                shared = SharedQuantizationSpec((ins[0], n))
+                n.meta["quantization_annotation"] = QuantizationAnnotation(
+                    input_qspec_map={ins[0]: act, **{i: shared for i in ins[1:]}}, output_qspec=shared, _annotated=True)
+                hits += 1
+        assert hits == 1, f"expected the one boxes cat in boxcat, found {hits}"
+        return model
+
+    quantizer.annotate = annotate
+    return quantizer
+
+
+def anchor_level_index(model, size: int) -> np.ndarray:
+    """(A,) detection level of each anchor, in the head's output order (level-major)."""
+    with torch.no_grad():
+        feats = list(model.backbone(torch.zeros(1, 3, size, size)).values())
+    n = [f.shape[-2] * f.shape[-1] * a for f, a in zip(feats, model.head.num_anchors)]
+    return np.repeat(np.arange(len(n)), n)
+
+
+def objectness_shift(tflite_path, model, xs: torch.Tensor, threads: int, min_obj: float = 0.02, top: int = 300) -> list:
+    """Per level: median (INT8 - float) objectness logit over float's top-`top` anchors with objectness >= min_obj,
+    on the normalised photos xs (D-053 5b)."""
+    from ai_edge_litert.interpreter import Interpreter
+    it = Interpreter(model_path=str(tflite_path), num_threads=threads)
+    it.allocate_tensors()
+    run = it.get_signature_runner(next(iter(it.get_signature_list())))
+    (in_name, ind), = run.get_input_details().items()
+    net, lvl = Net(model).eval(), anchor_level_index(model, xs.shape[-1])
+    obj_name = next(n for n, o in run.get_output_details().items() if tuple(int(v) for v in o["shape"]) == (1, len(lvl)))
+    logit = lambda p: np.log(np.clip(p, 1e-7, 1 - 1e-7) / (1 - np.clip(p, 1e-7, 1 - 1e-7)))
+    diffs = [[] for _ in range(int(lvl.max()) + 1)]
+    for i in range(len(xs)):
+        x = xs[i:i + 1]
+        with torch.no_grad():
+            of = (1 - net(x)["cls_logits"].float().softmax(-1)[0, :, 0]).numpy()
+        v = x.numpy()
+        if np.issubdtype(ind["dtype"], np.integer):
+            s, z = ind["quantization"]
+            v = np.clip(np.round(v / s) + z, -128, 127)
+        o = run(**{in_name: v.astype(ind["dtype"])})[obj_name].reshape(-1).astype(np.float32)
+        t = np.argsort(-of)[:top]
+        t = t[of[t] >= min_obj]
+        for l in range(len(diffs)):
+            tl = t[lvl[t] == l]
+            diffs[l].extend((logit(o[tl]) - logit(of[tl])).tolist())
+    return [round(float(np.median(d)), 4) if d else 0.0 for d in diffs]
+
+
 class AppExport(nn.Module):
     def __init__(self, ssd, float_image_head: bool = False, regions: bool = False, logit_shift: float = 0.0):
         super().__init__()
         import copy
         self.backbone, self.head = ssd.backbone, ssd.head
+        self.boxcat = BoxCat()
         self.regions, self.logit_shift = regions, float(logit_shift)
         if regions:
             self.region_cls = copy.deepcopy(ssd.head.image_cls[1:])
@@ -108,8 +196,9 @@ class AppExport(nn.Module):
             image_logits = torch.relu(self.image_cls(feats[1])).flatten(1)   # ReLU right after the conv: fused
         else:
             image_logits = h.image_logits(feats)
+        boxes = self.boxes(feats)
         if not self.regions:
-            return image_logits, torch.cat(obj, 1), h.regression_head(feats)
+            return image_logits, torch.cat(obj, 1), boxes
         # The windows go through their own copy of the head (self.region_cls): a second call of the same module
         # kept a float copy of its weights (14 -> 25 MB), and one shared call gave the whole-frame logits the
         # windows' coarser int8 scale (0.27 -> 0.60). A copy is quantised on its own (+3 MB).
@@ -118,7 +207,17 @@ class AppExport(nn.Module):
         if self.logit_shift:
             r = torch.relu(r)
         regions = r.flatten(2).permute(0, 2, 1)                                 # (B, 9, G), row-major windows
-        return image_logits, torch.cat(obj, 1), h.regression_head(feats), regions
+        return image_logits, torch.cat(obj, 1), boxes, regions
+
+    def boxes(self, feats: list[torch.Tensor]) -> torch.Tensor:
+        """head.regression_head(feats) (torchvision SSDScoringHead.forward: per level, conv -> (N, H*W*a, 4)),
+        with the final cat in self.boxcat."""
+        rh, parts = self.head.regression_head, []
+        for i, f in enumerate(feats):
+            r = rh._get_result_from_module_list(f, i)
+            N, _, H, W = r.shape
+            parts.append(r.view(N, -1, rh.num_columns, H, W).permute(0, 3, 4, 1, 2).reshape(N, -1, rh.num_columns))
+        return self.boxcat(parts)
 
 
 def score(run, loader, box_coder, anchors0, size, family_of, mean, std, keep=100, iou=0.55, sink=None) -> dict:
@@ -188,6 +287,13 @@ def main() -> None:
     ap.add_argument("--logit-shift", default="auto",
                     help="'auto' (W=16 below the calibration photos' 0.5%% top-logit quantile), a number, or 0 (off); "
                          "INT8 only (D-048)")
+    ap.add_argument("--box-range-last-level", action="store_true",
+                    help="the graph before D-053: the boxes output takes the 1 x 1 level's range, which clamps small "
+                         "plants' boxes (the default shares one range over all levels; the sidecar's boxes scale shows which)")
+    ap.add_argument("--no-obj-shift", action="store_true",
+                    help="skip the INT8 objectness shift correction (D-053 5b; see the docstring)")
+    ap.add_argument("--obj-shift-oi", type=int, default=128,
+                    help="Open Images train photos added to the calibration photos to measure the objectness shift")
     ap.add_argument("--calib", type=int, default=256)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--min-free-gb", type=float, default=8.0)
@@ -262,12 +368,18 @@ def main() -> None:
     if args.recipe == "int8":
         from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_pt2e
         quantizer = static_quantizer(False, args.act_observer)
-        m = prepare_pt2e(torch.export.export(exp, (sample,)).module(), quantizer)
-        with torch.no_grad():
-            for i in range(len(cx)):
-                m(cx[i:i + 1])
-        m = convert_pt2e(m, fold_quantize=False)
-        row.update(calib=args.calib, act_observer=args.act_observer, float_image_head=args.float_image_head, logit_shift=shift)
+        if not args.box_range_last_level:
+            quantizer = box_range_over_levels(quantizer)    # D-053 (see the docstring)
+        def quantise(e):
+            g = prepare_pt2e(torch.export.export(e, (sample,)).module(), quantizer)
+            with torch.no_grad():
+                for i in range(len(cx)):
+                    g(cx[i:i + 1])
+            return convert_pt2e(g, fold_quantize=False)
+
+        m = quantise(exp)
+        row.update(calib=args.calib, act_observer=args.act_observer, float_image_head=args.float_image_head, logit_shift=shift,
+                   box_range_last_level=args.box_range_last_level)
     else:
         m = exp
 
@@ -276,9 +388,34 @@ def main() -> None:
     out_dir = Path(args.out_dir) if args.out_dir else d
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"detector_app_{tag}.tflite"
+    convert = lambda g, p: litert_torch.convert(g, (sample,), quant_config=QuantConfig(pt2e_quantizer=quantizer)
+                                                if quantizer else None).export(str(p))
+    obj_shift = None
+    if args.recipe == "int8" and not args.no_obj_shift:             # D-053 5b: measure, fold into bg biases, redo
+        import copy
+        from ..train.train_live_head import SeededNegatives, oi_items
+        oi = np.array([it_[0] for it_ in oi_items(root, "train")])
+        oi = oi[sorted(np.random.default_rng(args.seed + 1).permutation(len(oi))[:args.obj_shift_oi])]
+        sx = torch.cat([cx] + [((imgs.float() / 255) - mean) / std for imgs, *_ in
+                               DataLoader(SeededNegatives(root, oi, size), batch_size=32, num_workers=4, collate_fn=collate)])
+        tmp = out_dir / f".pass1_{tag}.tflite"
+        convert(m, tmp)
+        delta = objectness_shift(tmp, model, sx, args.threads)
+        tmp.unlink()
+        fixed = copy.deepcopy(model)
+        with torch.no_grad():
+            for l, dv in enumerate(delta):
+                fixed.head.bg[l][-1].bias += dv
+        m = quantise(AppExport(fixed, args.float_image_head, args.regions, shift).eval())
+        obj_shift = {"delta": delta, "photos": f"{len(cx)} calibration + {len(oi)} Open Images train"}
+        print(f"objectness shift per level (INT8 - float logit): {delta}; folded into the background biases", flush=True)
     t = time.time()
-    litert_torch.convert(m, (sample,), quant_config=QuantConfig(pt2e_quantizer=quantizer) if quantizer else None).export(str(path))
+    convert(m, path)
     row.update(convert_s=round(time.time() - t), file_mb=round(path.stat().st_size / 2**20, 2))
+    if obj_shift is not None:
+        obj_shift["residual"] = objectness_shift(path, model, sx, args.threads)
+        print(f"objectness shift after the correction: {obj_shift['residual']}", flush=True)
+        row.update(obj_shift=json.dumps(obj_shift["delta"]), obj_shift_residual=json.dumps(obj_shift["residual"]))
 
     from ai_edge_litert.interpreter import Interpreter
     it = Interpreter(model_path=str(path), num_threads=args.threads)
@@ -360,6 +497,7 @@ def main() -> None:
         "genera": genera, "families": families, "family_of": [int(v) for v in family_of],
         **({"regions": regions_meta(model, size)} if args.regions else {}),
         **({"logit_shift": shift_info} if shift else {}),
+        **({"objectness_shift": obj_shift} if obj_shift is not None else {}),
         "check": {"split": args.split, "images": args.images, "float": fl, "litert": got, "regions": region_check,
                   "paired": paired, "checkpoint": f"{args.name}/{args.ckpt}", "epoch": int(ck["epoch"])},
     }

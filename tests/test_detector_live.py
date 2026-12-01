@@ -1,6 +1,7 @@
 """Live detector data and export pieces on synthetic inputs (run: python tests/test_detector_live.py; CPU, no data):
-the ignore boxes BoxSet carries through its crop (D-046b), the app graph's logit shift (D-048) and the box
-bootstrap's weighted AP50 (D-049)."""
+the ignore boxes BoxSet carries through its crop (D-046b), the app graph's logit shift (D-048), its boxes output
+(D-053: the training graph's regression, with the final cat in the quantizer-skipped BoxCat; the PT2E check runs in
+the export venv only) and the box bootstrap's weighted AP50 (D-049)."""
 import tempfile
 from pathlib import Path
 
@@ -62,6 +63,59 @@ def test_logit_shift_keeps_the_app_softmax():
     assert torch.allclose(out[3].softmax(-1), ref[3].softmax(-1), atol=1e-6)
     assert torch.equal(out[1], ref[1]) and torch.equal(out[2], ref[2])     # objectness and boxes untouched
     assert torch.equal(m.head.image_cls[-1].bias, bias0)                     # the trained model is not changed
+
+
+def test_app_boxes_equal_the_regression_head_and_share_one_range():
+    from transferner.train.train_detector import Net
+    torch.manual_seed(0)
+    m = build(12, load("detector")["model"]["backbone"], 224, pretrained=False, head="shared", image_aux=True,
+              image_head=64, min_ratio=0.1).eval()
+    x = torch.randn(2, 3, 224, 224)
+    with torch.no_grad():
+        ref = Net(m)(x)["bbox_regression"]
+        for regions in (False, True):
+            assert torch.equal(AppExport(m, regions=regions).eval()(x)[2], ref)
+    try:
+        from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_pt2e
+        from transferner.export.detector_app import box_range_over_levels
+        from transferner.export.litert import static_quantizer
+    except ImportError:                                  # the training venv has no torchao: the export venv checks
+        return
+    exp = AppExport(m).eval()
+    with torch.no_grad():                                # level 0 (first 6 x 14 x 14 x 4 values) gets a wide range
+        for blk in exp.head.regression_head.module_list[0]:
+            if isinstance(blk, torch.nn.Conv2d):
+                blk.bias += torch.tensor([0.0, 0.0, -8.0, -8.0]).repeat(len(blk.bias) // 4)
+    xs = torch.randn(8, 3, 224, 224)
+    with torch.no_grad():
+        ref = exp(xs)[2]
+    lo = float(ref.min())
+    for fix in (False, True):
+        q = static_quantizer(False, "histogram")
+        if fix:
+            q = box_range_over_levels(q)
+        g = prepare_pt2e(torch.export.export(exp, (xs[:1],)).module(), q)
+        with torch.no_grad():
+            for i in range(len(xs)):
+                g(xs[i:i + 1])
+        out = [n for n in g.graph.nodes if n.op == "output"][0].args[0][2]
+        cat = out.args[0] if out.op == "call_module" else out
+        assert cat.target == torch.ops.aten.cat.default
+        obs = {id(getattr(g, n.target)): getattr(g, n.target) for n in [*cat.args[0], out] if n.op == "call_module"}
+        assert len(obs) == (1 if fix else 0), len(obs)  # fixed: one observer on all six cat inputs and the output
+        if fix:
+            ob = next(iter(obs.values()))
+            assert float(ob.min_val) <= lo + 1e-3        # it saw level 0's shrinkage
+
+
+def test_anchor_level_index_follows_the_head_order():
+    from transferner.export.detector_app import anchor_level_index
+    from transferner.train.train_detector import anchor_levels
+    m = build(12, load("detector")["model"]["backbone"], 448, pretrained=False, head="shared", image_aux=True,
+              image_head=64, min_ratio=0.1).eval()
+    lv = anchor_level_index(m, 448)
+    assert len(lv) == 6300 and np.bincount(lv).tolist() == [4704, 1176, 294, 96, 24, 6]
+    assert np.array_equal(lv, anchor_levels(m, 448, "cpu").numpy())        # the trainer's ATSS levels agree
 
 
 def test_box_bootstrap_ap50_matches_coco_map():

@@ -855,6 +855,13 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - The cut was fixed by eye (`ops/negv2/rule.json` `owl_cut` 0.15) on 20 random non-firing new frames per band of the best plant-prompt box score. Frames with real vegetation: 0.10–0.15 about 1–2 of 20; 0.15–0.20 about 4; 0.20–0.25 about 8; 0.30–0.40 about 10; ≥ 0.40 about 14 (lawns, palms, shrubs, potted plants). Background vegetation taught as "no plant" is what finding 4c warns about.
   - `manifests/negatives_v2.parquet` rewritten: 302,190 plant-free train frames. That is 12.5% of the distinct training images by the trainer's count (366,119 and 14.8% before the screen), and 11.2–12.6% by `share_report`. 84,777 new train frames became `plant_suspect`.
   - For the retrain: `--negatives-manifest manifests/negatives_v2.parquet --min-negative-share 0.10`, with `--img-negatives` set to the value the start-up check prints.
+- **Candid photos, `scenes` stage run** (`data/candid_boxes.py scenes`, CPU, after this morning's owl/embed/check GPU stages: 95,986 boxes scored on 44,137 photos):
+  - 42,688 photos; 99.3% confirmed and 85.8% with a target. 1,449 were left out because the photographer logged a test observation of the same genus that day.
+  - `manifests/boxes_candid.parquet`: 73,183 target boxes on 36,616 photos (61,198 train boxes). Median box 24% of the frame; a quarter under 6%.
+  - `boxes_candid_ignore.parquet`: 2,603. `candid_scenes.parquet`: 3,817 scenes (3,194 train).
+  - These are real distant and cluttered photos of the observed genus.
+  - **`--candid`** (`train_live_head.candid_items`; test `tests/test_candid_items.py`) adds the candid train targets to the boxed real-photo stream, after `drop_nested` and the checkpoint's genera, with whole flags for part negatives and their ignore boxes. That is 30,634 photos and 37,077 targets. 4,562 of them (15%) are scene-like and reach the real-scene stream through `scene_flags`.
+  - Arm m5 = pn + `--candid` is queued after m1a–m1c (`ops/scripts/ab_candid_d053.sh`) and compared against pn.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

@@ -706,6 +706,40 @@ def scene_flags(items) -> np.ndarray:
     return out
 
 
+CANDID_BOXES, CANDID_IGNORE = "manifests/boxes_candid.parquet", "manifests/boxes_candid_ignore.parquet"
+
+
+def candid_items(root, genera: list, boxes_path: str = CANDID_BOXES, ignore_path: str = CANDID_IGNORE,
+                 whole: dict | None = None, whole_excl: tuple = ()) -> tuple[list, dict]:
+    """D-053 --candid: the candid photos' train targets (data/candid_boxes.py scenes: OWLv2 boxes whose crop ranks the
+    observation's genus within 10) as boxed items in load_items' format (path, frac boxes, labels = genus index + 1),
+    after drop_nested as the trainer loads its boxes, for the given genera only; their ignore boxes (unconfirmed
+    whole-plant boxes, probably neighbours of another genus) as {path: frac boxes}. whole: filled like load_items'."""
+    from ..data.pseudo_boxes import drop_nested
+    from ..eval.box_rules import PART_PROMPTS
+    gi = {g: i for i, g in enumerate(genera)}
+    bx = pd.read_parquet(root / boxes_path)
+    bx = bx[(bx.split == "train") & bx.genus.isin(gi)]
+    bx = drop_nested(bx).sort_values("uuid", kind="stable").reset_index(drop=True)
+    u, start = np.unique(bx.uuid.to_numpy(), return_index=True)
+    end = np.append(start[1:], len(bx))
+    xy = bx[["x0", "y0", "x1", "y1"]].to_numpy(np.float32)
+    lab = (bx.genus.map(gi) + 1).to_numpy()
+    path = bx.path.to_numpy()
+    items = [(path[s], xy[s:e], lab[s:e]) for s, e in zip(start, end)]
+    if whole is not None:
+        wh = (bx.prompt.notna() & ~bx.prompt.isin(PART_PROMPTS) & ~bx.prompt.isin(whole_excl)
+              & ~bx.fallback.astype(bool)).to_numpy()
+        whole.update({path[s]: wh[s:e] for s, e in zip(start, end)})
+    ign = {}
+    ip = root / ignore_path
+    if ip.exists():
+        ib = pd.read_parquet(ip)
+        ib = ib[ib.split == "train"].merge(bx.drop_duplicates("uuid")[["uuid", "path"]], on="uuid")
+        ign = {p: d[["x0", "y0", "x1", "y1"]].to_numpy(np.float32) for p, d in ib.groupby("path", sort=False)}
+    return items, ign
+
+
 def scene_slice(root, items, split) -> list:
     """The real-scene eval slice of a split: the mining's photos (ops/mining-20261124/mine/out/eval_slice_<split>
     .parquet, fixed before D-046) with their boxes from the current manifest."""
@@ -1023,6 +1057,9 @@ def main() -> None:
                          "boxes selected on the mean of composite, scene and Open Images AP50")
     # default None, not 0: --preset d046 fills these only when they are not given, so "--scene 0" turns scenes off (D-051)
     ap.add_argument("--oi", type=float, default=None, help="share of boxed samples that are Open Images plant photos (D-046)")
+    ap.add_argument("--candid", action="store_true", help="D-053: add the candid photos' train targets "
+                    "(manifests/boxes_candid.parquet, data/candid_boxes.py scenes) to the boxed real-photo stream, with "
+                    "their ignore boxes; the scene-like ones reach the real-scene stream through scene_flags")
     ap.add_argument("--scene", type=float, default=None, help="share of boxed samples that are real-scene photos (D-046)")
     ap.add_argument("--scene-zoom-fill", choices=["flat", "clutter"], default="flat", help="real-scene zoom-out canvas: "
                     "flat grey (D-046) or a real vegetation scene with the photo feathered in (D-051, ClutterZoomOut)")
@@ -1199,6 +1236,16 @@ def main() -> None:
                         sampler=WeightedRandomSampler(torch.as_tensor(w), len(u), replacement=True,
                                                       generator=torch.Generator().manual_seed(args.seed)))
     train = splits["train"]
+    candid_ign = {}
+    if args.candid and live:
+        c_items, candid_ign = candid_items(root, genera, whole=whole_all,
+                                           whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()))
+        seen = {it[0] for it in train}
+        c_items = [it for it in c_items if it[0] not in seen]
+        train = train + c_items
+        print(f"D-053 candid photos: {len(c_items):,} train photos with {sum(len(it[1]) for it in c_items):,} targets "
+              f"added to the boxed real-photo stream ({len(train):,} photos); {sum(len(v) for v in candid_ign.values()):,} "
+              f"ignore boxes on {len(candid_ign):,} of them", flush=True)
     nb = np.bincount([lab[0] for _, _, lab in train], minlength=len(genera) + 1)
     wb = np.array([nb[lab[0]] for _, _, lab in train], float) ** -args.sampler_power
     if live:
@@ -1232,6 +1279,8 @@ def main() -> None:
             ign = {p: d[["x0", "y0", "x1", "y1"]].to_numpy(np.float32) for p, d in ib.groupby("path", sort=False)}
             print(f"D-046b ignore regions: {len(ib):,} rejected boxes on {len(ign):,} of {len(train):,} train photos "
                   f"(neither positive nor negative)", flush=True)
+        for p_, b_ in candid_ign.items():
+            ign[p_] = np.concatenate([ign[p_], b_]) if p_ in ign else b_
         pn = None
         if args.part_negatives > 0:
             # D-051: real-photo stream photos that are not scenes (fallback photos are not in comp_items), with at

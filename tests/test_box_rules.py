@@ -277,3 +277,14 @@ def test_a_real_box_difference_still_fails():
     gt = np.array([[10.0, 20.0, 110.0, 220.0]], np.float32)
     with pytest.raises(AssertionError, match="gt_box differs"):
         R.same_photos(_set(gt), _set(gt + 1))
+
+
+# D-053: Y2t treats 'a tree' trunk slices (over 3x taller than wide) as ambiguous; Y2 and Y2a are unchanged
+def test_y2t_makes_trunk_slices_ambiguous():
+    prompts = np.array(["a tree", "a tree", "a leaf", "a wildflower", "a plant"])
+    boxes = np.array([[10, 0, 40, 200], [10, 0, 100, 200], [0, 0, 5, 50], [0, 0, 10, 10], [0, 0, 10, 100]], np.float32)
+    w2, p2 = R.y2_targets(prompts, "whole")
+    wa, pa = R.y2_targets(prompts, "ambiguous")
+    wt, pt = R.y2_targets(prompts, "ambiguous_thin", boxes)
+    assert w2.tolist() == [True, True, False, True, True] and wa.tolist() == [True, True, False, False, True]
+    assert wt.tolist() == [False, True, False, False, True] and pt.tolist() == [True, False, True, True, False]

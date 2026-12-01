@@ -60,6 +60,8 @@ PART_PROMPTS = ("a leaf", "a flower", "a fruit", "a tree trunk")
 AMBIGUOUS_PROMPTS = ("a wildflower",)             # mostly single flowers or flower heads by eye (D-051 review)
 WHOLE_PROMPTS = ("a plant", "a tree", "a shrub", "grass", "a fern", "a vine", "moss", "a wildflower")
 STRATA = (("lt10", 0.0, 0.10), ("10to25", 0.10, 0.25), ("25to80", 0.25, 0.80), ("ge80", 0.80, 9.0))
+FINE_STRATA = (("lt02", 0.0, 0.02), ("02to10", 0.02, 0.10))   # D-053: distant plants (the < 10% stratum split)
+THIN_TREE = 3.0                                    # D-053: an 'a tree' box over 3x taller than wide is a trunk slice
 REPO = Path(__file__).resolve().parents[3]
 PREFS_KT = REPO / "app/app/src/main/java/io/github/cyberneticmedic/transferner/data/Prefs.kt"
 
@@ -421,14 +423,20 @@ def ignored(d: dict, n: int, gt_img, gt_box, ign_img, ign_box) -> np.ndarray:
     return out
 
 
-def y2_targets(prompts: np.ndarray, wildflower: str = "whole") -> tuple[np.ndarray, np.ndarray]:
-    """-> (whole-plant target mask, part/ambiguous target mask) for Y2 ('whole') or Y2a ('ambiguous')."""
+def y2_targets(prompts: np.ndarray, wildflower: str = "whole", boxes: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """-> (whole-plant target mask, part/ambiguous target mask) for Y2 ('whole'), Y2a ('ambiguous') or Y2t
+    ('ambiguous_thin': Y2a, and 'a tree' boxes over THIN_TREE x taller than wide, trunk slices by eye (D-053), are
+    ambiguous too; needs the boxes)."""
     p = np.asarray(prompts).astype(str)
     part = np.isin(p, PART_PROMPTS)
     amb = np.isin(p, AMBIGUOUS_PROMPTS)
     if wildflower == "whole":
         return ~part, part
     if wildflower == "ambiguous":
+        return ~part & ~amb, part | amb
+    if wildflower == "ambiguous_thin":
+        b = np.asarray(boxes, np.float64)
+        amb = amb | ((p == "a tree") & ((b[:, 3] - b[:, 1]) > THIN_TREE * (b[:, 2] - b[:, 0])))
         return ~part & ~amb, part | amb
     raise ValueError(wildflower)
 
@@ -486,8 +494,8 @@ def score_set(es: EvalSet, out_app: dict, out_ap: dict, W: np.ndarray) -> dict:
     if es.gt_prompt is None:                                            # Open Images: all targets whole plants
         r["y2_hits_strata"] = None
         return r
-    for tag, wf in (("y2", "whole"), ("y2a", "ambiguous")):
-        whole, part = y2_targets(es.gt_prompt, wf)
+    for tag, wf in (("y2", "whole"), ("y2a", "ambiguous"), ("y2t", "ambiguous_thin")):
+        whole, part = y2_targets(es.gt_prompt, wf, es.gt_box)
         gi, gb, pi_, pb = es.gt_img[whole], es.gt_box[whole], es.gt_img[part], es.gt_box[part]
         ga = es.gt_area[whole]
         for mode, d in (("ap", out_ap), ("app", out_app)):
@@ -507,7 +515,7 @@ def score_set(es: EvalSet, out_app: dict, out_ap: dict, W: np.ndarray) -> dict:
             hit_t = np.zeros(len(gi), bool)
             hit_t[gt_of[tp]] = True
             r[f"{tag}_targets"] = len(gi)
-            for sname, lo, hi in STRATA:
+            for sname, lo, hi in STRATA + FINE_STRATA:
                 m = (ga >= lo) & (ga < hi)
                 r[f"{tag}_hits_{sname}"] = np.bincount(gi[hit_t & m], minlength=n).astype(float)
                 r[f"{tag}_targets_{sname}"] = int(m.sum())
@@ -517,15 +525,15 @@ def score_set(es: EvalSet, out_app: dict, out_ap: dict, W: np.ndarray) -> dict:
 
 
 COUNTS = ["y1_hits", "y1_false_rect", "y1_false_bracket", "shown", "brackets"]
-Y2_COUNTS = [f"{t}_{c}" for t in ("y2", "y2a") for c in ("hits", "false_rect", "false_bracket", "hits_lt10", "hits_10to25",
-                                                           "hits_25to80", "hits_ge80", "hits_lt25")]
+Y2_COUNTS = [f"{t}_{c}" for t in ("y2", "y2a", "y2t") for c in ("hits", "false_rect", "false_bracket", "hits_lt10", "hits_10to25",
+                                                                  "hits_25to80", "hits_ge80", "hits_lt25", "hits_lt02", "hits_02to10")]
 
 
 def summarise(es: EvalSet, res: dict, base: dict, W: np.ndarray) -> dict:
     """One CSV row: totals, changes against the baseline rule and their paired 95% intervals."""
     row = dict(set=es.name, photos=es.n, targets=len(es.gt_img))
     ci = lambda x: np.percentile(x, [2.5, 97.5])
-    for k in ("y1_ap", "y2_ap", "y2a_ap"):
+    for k in ("y1_ap", "y2_ap", "y2a_ap", "y2t_ap"):
         if k not in res:
             continue
         row[k] = res[k]
@@ -536,7 +544,7 @@ def summarise(es: EvalSet, res: dict, base: dict, W: np.ndarray) -> dict:
         row[k] = int(tot)
         row[f"d_{k}"] = int(d.sum())
         row[f"d_{k}_lo"], row[f"d_{k}_hi"] = ci(W @ d)
-    for k in ("y2_targets", "y2_targets_lt25", "y2a_targets"):
+    for k in ("y2_targets", "y2_targets_lt25", "y2a_targets", "y2t_targets"):
         if k in res:
             row[k] = res[k]
     row["false_rect_per_photo"] = row["y1_false_rect"] / es.n
@@ -897,7 +905,14 @@ COMPARE_METRICS = (("false_rect_per_photo", "drawn false rectangles per photo (Y
                    ("y2a_hits_lt10", "whole-plant hits (Y2a), < 10% of the frame"),
                    ("y2a_hits_10to25", "whole-plant hits (Y2a), 10-25%"),
                    ("y2a_hits_25to80", "whole-plant hits (Y2a), 25-80%"),
-                   ("y2a_hits_ge80", "whole-plant hits (Y2a), >= 80%"), ("y2a_hits_lt25", "whole-plant hits (Y2a), < 25%"))
+                   ("y2a_hits_ge80", "whole-plant hits (Y2a), >= 80%"), ("y2a_hits_lt25", "whole-plant hits (Y2a), < 25%"),
+                   ("y2a_hits_lt02", "whole-plant hits (Y2a), < 2%"), ("y2a_hits_02to10", "whole-plant hits (Y2a), 2-10%"),
+                   # Y2t (D-053): Y2a with 'a tree' trunk slices (over 3x taller than wide) ambiguous too
+                   ("y2t_false_rect_per_photo", "drawn false rectangles per photo (Y2t, Y2a + trunk slices ambiguous)"),
+                   ("y2t_hits", "whole-plant hits (Y2t)"), ("y2t_ap", "app-rule AP50 (Y2t)"),
+                   ("y2t_hits_lt02", "whole-plant hits (Y2t), < 2%"), ("y2t_hits_02to10", "whole-plant hits (Y2t), 2-10%"),
+                   ("y2t_hits_lt10", "whole-plant hits (Y2t), < 10% of the frame"),
+                   ("y2t_hits_lt25", "whole-plant hits (Y2t), < 25%"))
 
 
 def compare_checkpoints(sets_a: dict[str, EvalSet], sets_b: dict[str, EvalSet], base_t: BoxTuning, slider: float,
@@ -919,11 +934,11 @@ def compare_checkpoints(sets_a: dict[str, EvalSet], sets_b: dict[str, EvalSet], 
         for arm, es in (("A", ea), ("B", eb)):
             row = dict(set=name, arm=arm, rule=rule.name, n_boot=nb, set_name=es.name)
             row.update({k: v for k, v in summarise(es, res[arm], res["A"], W).items() if k != "set"})
-            for tag in ("y2", "y2a"):
-                for sname in [s_[0] for s_ in STRATA] + ["lt25"]:
+            for tag in ("y2", "y2a", "y2t"):
+                for sname in [s_[0] for s_ in STRATA + FINE_STRATA] + ["lt25"]:
                     if f"{tag}_targets_{sname}" in res[arm]:
                         row[f"{tag}_targets_{sname}"] = res[arm][f"{tag}_targets_{sname}"]
-            for k in ("y1_false_rect", "y2_false_rect", "y2a_false_rect"):
+            for k in ("y1_false_rect", "y2_false_rect", "y2a_false_rect", "y2t_false_rect"):
                 if k not in row:
                     continue
                 p = k.replace("_false_rect", "_false_rect_per_photo").replace("y1_", "")
@@ -946,7 +961,7 @@ def compare_report(df: pd.DataFrame) -> str:
         for k, label in COMPARE_METRICS:
             if k not in g or pd.isna(a.get(k)):
                 continue
-            m = re.fullmatch(r"(y2a?)_hits(.*)", k)
+            m = re.fullmatch(r"(y2[at]?)_hits(.*)", k)
             tk = f"{m[1]}_targets{m[2]}" if m else ""
             tot = f"/{int(a[tk]):,}" if tk in g and not pd.isna(a.get(tk)) else ""
             rate = k.endswith("_ap") or k.endswith("per_photo")
@@ -989,6 +1004,9 @@ def main() -> None:
     m.add_argument("--b", required=True, help="checkpoint B's dump_val.py npz")
     m.add_argument("--oi-a", default="", help="checkpoint A's dump_oi.py npz (its _ignore.npz beside it)")
     m.add_argument("--oi-b", default="")
+    m.add_argument("--oi-presence-a", default="", help="D-053: npz with checkpoint A's presence (top-5 whole-frame mass) "
+                   "per Open Images photo of --split, in dump_oi order (key = split): adds an 'oi_gated' set, the app's gate")
+    m.add_argument("--oi-presence-b", default="")
     m.add_argument("--gate-a", default="", help="A's cached whole-frame logits for the presence gate (eval/detector_prior; "
                    "default: --model's image_logits.npz, the same gate for both arms)")
     m.add_argument("--gate-b", default="")
@@ -1026,6 +1044,11 @@ def main() -> None:
             sa["oi"], sb["oi"] = oi_set(root, args.split, args.oi_a), oi_set(root, args.split, args.oi_b)
         elif args.oi_a or args.oi_b:
             raise SystemExit("--oi-a and --oi-b go together")
+        if args.oi_presence_a and args.oi_presence_b and "oi" in sa:
+            for s_, pth in ((sa, args.oi_presence_a), (sb, args.oi_presence_b)):
+                pr = np.load(root / pth)[args.split]
+                assert len(pr) == s_["oi"].n, f"{pth}: {len(pr)} presence values for {s_['oi'].n} Open Images photos"
+                s_["oi_gated"] = replace(s_["oi"], name=s_["oi"].name + "_gated", gate=pr >= base_t.presence_boxes)
         nb = {k: (args.n_boot_all if k == "real_all" else args.n_boot) for k in sa}
         df = compare_checkpoints(sa, sb, base_t, slider, nb, d051_rules()[args.rule])
         df.insert(0, "split", args.split)

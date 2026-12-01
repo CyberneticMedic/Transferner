@@ -713,7 +713,8 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **5. INT8 box output clamps shrinkage** (`detector_app.py` export; sidecar `boxes` scale 0.0217, zero point −23).
   - Regressions are limited to [−2.28, 3.26], so a box can never be narrower than 0.634× its anchor. The smallest square box INT8 can draw is 28 px at 448.
   - Audit (150 OI photos): 17% of the float top-300 regressions fall outside the range. For plants under 1%, a box at IoU ≥ 0.5 exists for 33.7% in float and 26.4% in INT8.
-  - Fix: a float32 `boxes` output. It is 25K floats, and the app already reads any output as int8 or float (`Models.kt:74`). This needs a re-export and the app's golden test.
+  - Cause: the per-tensor min/max range comes from `--calib` 256 random train photos (`detector_app.py:213`). These are close-ups, so no anchor in them needs the shrinkage a tiny plant needs.
+  - Fixes, in order of preference: calibrate on a mix that includes Open Images and scene photos (the range widens; the step grows a little; no app or NPU change); or keep the regression head's last convs in float; or output float32 `boxes` (the app already reads any output as int8 or float, `Models.kt:74`). Each needs a re-export, the audit's `reg_clamp` check and the app's golden test.
 - **6. Anchors.** The only tall anchors (1:2, 1:3) are at each level's main scale, so 15.9% of real boxes and 33% of OI boxes at 64–90 px have no anchor at IoU 0.5 (audit). Most of the zero-anchor small val targets are the trunk slices of 2.
 - **7. Smaller flaws:**
   - The real-photo stream never zooms out while composites are on (`zoom_out=p_comp == 0`): only 4.5% of boxed samples are zoomed out. The median scene GT side is 147 px in training, against 109 px in eval.
@@ -731,6 +732,11 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - `--mine-protect T`: anchors with IoU ≥ T against a GT, or holding at least half of a GT, are never mined. Part-negative anchors stay minable.
   - `--neg-floor-empty-only`: the floor applies only to images without positives.
   - `--no-comp-negatives`: no hard negatives on composites.
+- `box_rules compare` gains rows (the existing rows are unchanged):
+  - Y2t: Y2a with trunk slices ambiguous too.
+  - Hit strata under 2% and at 2–10%.
+  - With `--oi-presence-a/-b`, an `oi_gated` set: Open Images under the app's gate. The presence files come from a CPU pass, `ops/oi_presence_d051_<arm>.npz`.
+  - pn against ctl on Y2t: hits under 25% −51 of 1,806 (−2.8%), so the trunk slices do not explain pn's small-plant loss.
 - Data: `manifests/boxes_v3t.parquet` is boxes_v3 without the 4,541 train trunk slices. `manifests/boxes_v3t_thin_ignore.parquet` holds them as ignore regions. Val and test are unchanged.
 - **Queued A/B** (`ops/scripts/ab_mining_d053.sh`, after the candid GPU stages, ~12:15; 3 × ~1 h 20 min). Cumulative arms on the pn recipe (from d046, 3,000 steps, `--part-negatives 0.3`), each compared with the one before:
   - m1 = pn + `--mine-protect 0.3 --neg-floor-empty-only`;

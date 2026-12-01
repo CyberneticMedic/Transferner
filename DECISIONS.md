@@ -894,6 +894,11 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - These are real distant and cluttered photos of the observed genus.
   - **`--candid`** (`train_live_head.candid_items`; test `tests/test_candid_items.py`) adds the candid train targets to the boxed real-photo stream, after `drop_nested` and the checkpoint's genera, with whole flags for part negatives and their ignore boxes. That is 30,634 photos and 37,077 targets. 4,562 of them (15%) are scene-like and reach the real-scene stream through `scene_flags`.
   - Arm m5 = pn + `--candid` is queued after m1a–m1c (`ops/scripts/ab_candid_d053.sh`) and compared against pn.
+- **Plant-presence logit built** (`--presence-head W`, off by default; `tests/test_presence_head.py`):
+  - One more 1×1 conv on the whole-frame head's 1,280-d hidden layer (after its ReLU, before the dropout): the layer the probe above read.
+  - BCE loss per sample of both streams: 1 for every plant sample (photos, composites, Open Images, scenes, whole-frame photos), 0 for plant-free frames.
+  - The genus outputs are unchanged with it (same weights, eval mode). `detector_prior` and the export load checkpoints that carry it. The export does not emit it yet: that needs an output, a sidecar entry and app code.
+  - Arm m6 = pn + `--presence-head 1.0` is queued after m5 (`ops/scripts/ab_presence_d053.sh`). Its box and genus rows against pn show what the head costs. Its own logit is then compared with its top-5 gate at matched plant-free cost on the gate-study sets.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

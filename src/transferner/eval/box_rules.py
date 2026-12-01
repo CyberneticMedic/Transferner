@@ -870,8 +870,15 @@ def compare_photo_sets(root: Path, split: str, dets: str, t: BoxTuning, model: s
 def same_photos(a: EvalSet, b: EvalSet) -> None:
     """Two checkpoints' sets must hold the same photos, targets and ignore regions (a paired comparison)."""
     assert a.n == b.n, f"{a.name}: {a.n} vs {b.n} photos"
-    for f in ("gt_img", "gt_box", "ign_img", "ign_box"):
+    for f in ("gt_img", "ign_img"):
         assert np.array_equal(getattr(a, f), getattr(b, f)), f"{a.name}: {f} differs between the two dumps"
+    # boxes: a dump made at another input size and rescaled to SIZE (dump_val --rescale) differs by float rounding
+    # (3e-5 px at 640 -> 448), so equal within 0.01 px, then share A's arrays so both arms score the same targets
+    for f in ("gt_box", "ign_box"):
+        assert getattr(a, f).shape == getattr(b, f).shape and np.allclose(getattr(a, f), getattr(b, f), rtol=0, atol=0.01), \
+            f"{a.name}: {f} differs between the two dumps"
+        setattr(b, f, getattr(a, f))
+    b.gt_area = a.gt_area
     assert (a.gt_prompt is None) == (b.gt_prompt is None)
     assert a.gt_prompt is None or np.array_equal(a.gt_prompt, b.gt_prompt), f"{a.name}: prompts differ"
 

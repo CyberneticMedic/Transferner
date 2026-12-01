@@ -255,3 +255,25 @@ def test_decode_app_matches_the_training_box_coder():
     side = {"anchors": anchors.tolist(), "size": S, "box_coder": {"weights": [10.0, 10.0, 5.0, 5.0], "clip": math.log(1000.0 / 16)}}
     ref = BoxCoder((10.0, 10.0, 5.0, 5.0)).decode_single(torch.from_numpy(reg), torch.from_numpy(anchors)).clamp(0, S).numpy()
     assert np.allclose(R.decode_app(reg, side), ref, atol=1e-2)
+
+
+# same_photos: paired comparisons accept dumps rescaled from another input size (float rounding only)
+
+def _set(gt_box, ign_box=None):
+    ign_box = np.zeros((0, 4), np.float32) if ign_box is None else ign_box
+    det = {"img": np.zeros(0, np.int64), "score": np.zeros(0, np.float32), "box": np.zeros((0, 4), np.float32)}
+    return R.EvalSet("t", 1, det, np.zeros(len(gt_box), np.int64), gt_box, None,
+                   np.zeros(len(ign_box), np.int64), ign_box)
+
+
+def test_rounding_from_a_rescaled_dump_is_accepted_and_targets_are_shared():
+    gt = np.array([[10.0, 20.0, 110.0, 220.0]], np.float32)
+    a, b = _set(gt), _set(gt * np.float32(640 / 448) * np.float32(448 / 640))
+    R.same_photos(a, b)
+    assert b.gt_box is a.gt_box and np.array_equal(b.gt_area, a.gt_area)
+
+
+def test_a_real_box_difference_still_fails():
+    gt = np.array([[10.0, 20.0, 110.0, 220.0]], np.float32)
+    with pytest.raises(AssertionError, match="gt_box differs"):
+        R.same_photos(_set(gt), _set(gt + 1))

@@ -335,12 +335,15 @@ class LiveBoxSet(Dataset):
     lists only non-scene photos); it is empty on every other sample (composites, plant-free frames, Open Images,
     the real-scene stream), where the SSD loss keeps today's rule.
     hr (--images-hr; as BoxSet's): the real-photo stream, the real-scene stream and the composites' cut-outs decode a
-    listed photo's high-resolution copy; plant-free frames, vegetation scenes and Open Images photos never do."""
+    listed photo's high-resolution copy; plant-free frames, vegetation scenes and Open Images photos never do.
+    comp_negatives=False (D-053): composites mine no hard negatives, so the trees and shrubs of their vegetation
+    canvases (distinct distant plants, which the Open Images stream teaches as positives) are not taught as background."""
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
                  p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
-                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None):
+                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None, comp_negatives=True):
         self.root, self.items, self.size = root, items, size
+        self.comp_negatives = comp_negatives
         self.hr = hr
         self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
                            whole=whole, hr=hr)
@@ -438,7 +441,7 @@ class LiveBoxSet(Dataset):
         if r < self.p_neg:
             return (*self.negative(), none)
         if r < self.p_neg + self.p_comp:
-            return (*self.composite(), none)
+            return (*self.composite(), none if self.comp_negatives else (none[0], False, NO_WHOLE))
         if r < self.p_neg + self.p_comp + self.p_oi:
             return self.openimages()
         if r < self.p_neg + self.p_comp + self.p_oi + self.p_scene:
@@ -1055,6 +1058,12 @@ def main() -> None:
     ap.add_argument("--part-negatives", type=float, default=0.0, help="D-051 (0 = off): inside a whole-plant target "
                     f"(not a part prompt) covering >= {PN_MIN_FRAME * 100:.0f}%% of the view, on non-scene real-stream photos, an "
                     "anchor smaller than this x the target's area may be mined as a negative despite --inside-ignore")
+    ap.add_argument("--mine-protect", type=float, default=0.0, help="D-053 (0 = off): SSD loss: an anchor with IoU >= this "
+                    "against a GT, or holding >= half of a GT, is never a hard negative (small plants' neighbouring anchors)")
+    ap.add_argument("--neg-floor-empty-only", action="store_true", help="D-053: --neg-floor only on images without a "
+                    "positive (plant-free frames); images with plants mine 3 x their positives")
+    ap.add_argument("--no-comp-negatives", action="store_true", help="D-053: composites mine no hard negatives (the "
+                    "trees and shrubs of their vegetation canvases are not taught as background)")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
     ap.add_argument("--photo", choices=["ssd", "jitter"], default="ssd")
     ap.add_argument("--wb", type=float, default=0.0, help="white-balance augmentation probability")
@@ -1234,9 +1243,14 @@ def main() -> None:
                     ign[p_] = np.concatenate([ign[p_], b_]) if p_ in ign else b_
                 print(f"D-051 variant V1: {sum(len(b_) for b_ in nested.values()):,} nested whole-plant boxes on "
                       f"{len(nested):,} part-negative photos become ignore regions", flush=True)
+        if args.mine_protect > 0 or args.neg_floor_empty_only or args.no_comp_negatives:
+            print(f"D-053 mining: protect IoU >= {args.mine_protect} or half a GT (0 = off); negative floor "
+                  f"{args.neg_floor} on {'plant-free images only' if args.neg_floor_empty_only else 'every image'}; "
+                  f"composite negatives {'off' if args.no_comp_negatives else 'on'}", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
-                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr)
+                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr,
+                            comp_negatives=not args.no_comp_negatives)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()
@@ -1399,7 +1413,8 @@ def main() -> None:
                 out = forward_raw(net, x)
             l_box, l_cls = ssd_loss_batched(model, {k: out[k][:nbx] for k in ("cls_logits", "bbox_regression")}, anchors0, targets,
                                             neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
-                                            part_negatives=args.part_negatives)
+                                            part_negatives=args.part_negatives, mine_protect=args.mine_protect,
+                                            neg_floor_empty=args.neg_floor_empty_only)
             il = out["image_logits"].float()
             # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area; plant-free
             # frame: uniform, weighted --neg-image-weight); unboxed stream: its label, or with --img-negatives the

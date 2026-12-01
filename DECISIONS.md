@@ -638,6 +638,7 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - Neither recovers the small plants. V1 recovers Open Images (+8) but loses the most small plants. V2 is pn with less precision.
 - **By eye** (48 of the small targets ctl finds and an arm loses; contact sheet made from `lost_small.py`, not kept): about half are real small plants (ferns, moss, low shrubs, pennywort, one distant tree). The rest are plant parts (held stems, grass seed heads) and trunk-only 'a tree' boxes. Ferns are the largest group lost by all three arms (pn loses 32 of its 84).
 - **Decision: the user's** (the 2% limit was set by us, before results). On the table: 41% fewer false boxes and +0.12 AP50, against 59 of the 985 small plants found today. Flags: `--part-negatives`, `--pn-nested-ignore`, `--pn-unflag` (off by default; bit-identical when off; pytest).
+- **Decided (user, 2026-12-01): "Use part negatives as is then."** The full retrain uses `--part-negatives` without V1 or V2. The small-plant loss is to be won back by other means: the user asked for alternative training and model changes for distant, small and cluttered plants, and for a search for what causes the misses (overnight, 2026-12-01).
 
 ### Input size on high-resolution photos
 - **User (2026-11-30):** "See if a larger image size would be beneficial (like 720p)", 200 ms on average with jumps to 300 acceptable; then "Do 640 and download higher resolution images", "Enqueue the 576 run and then the 720 ... (conditional on higher resolution photos). Also make sure to include photos below the training resolution on these runs as well as true negatives", and "All arms on high-res".
@@ -659,3 +660,86 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - Comparisons: each arm against ctl on stored val, and 640/576/720 against hr448 on high-res val.
   - Then the clutter zoom-out arm (czo) is scored against zo, and the negatives v2 OWLv2 screen runs (~3.7 h).
 - Shipping a larger input also needs the app's analysis frame raised: today ImageAnalysis is 640×480. Result: pending.
+
+## D-053 Why the live detector misses small, distant and crowded plants: overnight audit (2026-12-01)
+- **Request (user, 2026-12-01):** "Use part negatives as is then. Investigate alternative training, model modification, etc. to increase distant/small plant detection and cluttered scene performance", then "Act autonomously through the night and see if you can discover what is causing the misses, and find other performance issues and flaws."
+- **Method:**
+  - A miss funnel on val (52,376 real photos; Y2a whole-plant targets) for ctl, pn and hr640. For each target it finds the first stage of the app pipeline that loses it: presence gate, no pre-NMS box at IoU 0.5, NMS, score under the slider (0.25), the second-box threshold (0.4), the top-6 candidates, or the box rules.
+  - Two independent code audits: the trainer, and the path from app frame to boxes. Their main claims were re-checked here (code, sidecar, CPU reruns).
+  - Contact sheets checked by eye.
+  - Scratch scripts are in the session scratchpad, not kept.
+
+### Findings, largest first
+- **1. The presence gate hides distant and crowded plants (app, `Models.kt:133`).**
+  - The gate is the top-5 genus mass of the whole frame, so it measures how sure the genus is, not whether a plant is present. It was fitted to keep 97% of single-subject iNat frames (D-044).
+  - Open Images val (1,906 photos, float ctl): 66% of photos are gated (the audit's INT8 run: 67%). Among photos whose largest plant is under 10% of the frame, 94% are gated.
+  - App hits on Open Images: 1,294 ungated, 516 gated. Plants under 2% of the frame: 172 → 8. Plants at 2–10%: 337 → 25.
+  - Every Open Images number in D-046 to D-052 was scored without the gate, so it overstates what the phone shows about 2.5×. Our yardsticks never measured this.
+  - On iNat val the gate removes 23–28% of the small-plant misses (see 3). It grows with the plants in the frame: 5% of targets are gated on single-plant photos, 11% with 2, 18% with 3–4, and 45% with 5 or more.
+  - **Fix measured (float ctl): show boxes when the gate passes OR the top box's objectness is at least τ.** The plant-free cost is the share of 8,483 plant-free val frames that then show a box.
+
+    | τ | Plant-free frames with a box | OI app hits (<2% / 2–10%) | val real Y2a hits <10% / <25% |
+    |---|---|---|---|
+    | today (gate only) | 0.91% | 516 (8 / 25) | 237 / 985 |
+    | 0.8 | 2.05% | 938 (76 / 203) | 252 / 1,032 |
+    | 0.7 | 2.65% | 1,063 (100 / 258) | 255 / 1,046 |
+    | 0.5 | 4.82% | 1,184 (135 / 308) | 269 / 1,066 |
+
+    - Val false rectangles per photo rise from 0.290 to 0.293–0.298.
+    - This is a bundle tuning value plus a few lines in `Models.kt`; no retrain is needed.
+    - The trade (more boxes on plant-free frames) is the user's. Field use is woods and fields by day, where plant-free frames are rare.
+- **2. About 30% of val's "small whole plants" are tree-trunk slices.**
+  - 5,593 'a tree' boxes (19% of them) are over 3× taller than wide. 4,554 of those touch the top edge, and 4,541 are in the train split.
+  - By eye, 22 of 24 random train ones are trunk slices of background trees. BioCLIP crop_p has a median of 0.14 for them, against 0.99 for other tree boxes. They passed the box check (D-046) at rank ≤ 10.
+  - They are 285 of the 950 Y2a val targets under 10% of the frame (402 of 2,208 under 25%). No anchor fits them, and the model rarely boxes them: a trunk is a part (D-051).
+  - Training teaches them as whole plants carrying the photo's genus.
+  - Excluding them, ctl finds 32.8% of real small plants under 10% (24.9% with them) and 51.5% under 25% (44.7%).
+- **3. Where the real small-plant misses go** (trunk slices excluded):
+  - ctl, under 10% of the frame (665 targets) and under 25% (1,806):
+    - the model scores the plant under 0.25: 45% of misses (pn: 50%);
+    - presence gate: 23–28%;
+    - no box at IoU 0.5 among the top 300: 11%;
+    - second-box threshold 0.4: 9–12%;
+    - containment or max shown: 5–7%;
+    - NMS: 2%.
+  - The top-6 candidate cut does not bind: `max_candidates` 10 or 20 changes nothing (both sweeps).
+  - hr640 lowers the share under 0.25 (to 33%), but the gate share is unchanged.
+- **4. Training teaches small and distant plants as background** (`ssd_loss_batched`, `LiveBoxSet`; confirmed in the code):
+  - **(a) A small plant's neighbouring anchors are hard negatives.** A plant smaller than the 45 px anchor gets one positive, its forced best match, which usually has IoU < 0.5. No anchor lies half inside it, so `inside_ignore` protects nothing. The neighbours that see the same plant have the highest objectness among unmatched anchors and are mined first.
+    - Audit sample: 51 GTs ≤45 px had about 1 positive each and 112 mined negatives at IoU ≥ 0.1. On Open Images, 1,035 of 1,705 mined negatives overlap a GT at IoU ≥ 0.1.
+  - **(b) The 32-negative floor (D-044) applies to every image, not only plant-free frames.** It binds on 79% of real photos and 51% of scenes: 32 negatives against one small plant, on the least exhaustively labelled photos.
+  - **(c) Composites' vegetation canvases are mined as background.** Composites are 25% of boxed samples, pasted on forest, field and meadow scenes. 68% of their mined negatives touch no GT and sit on background trees and shrubs, which the Open Images stream teaches as positives.
+  - These fit the main symptom in 3: small plants scored under 0.25.
+- **5. INT8 box output clamps shrinkage** (`detector_app.py` export; sidecar `boxes` scale 0.0217, zero point −23).
+  - Regressions are limited to [−2.28, 3.26], so a box can never be narrower than 0.634× its anchor. The smallest square box INT8 can draw is 28 px at 448.
+  - Audit (150 OI photos): 17% of the float top-300 regressions fall outside the range. For plants under 1%, a box at IoU ≥ 0.5 exists for 33.7% in float and 26.4% in INT8.
+  - Fix: a float32 `boxes` output. It is 25K floats, and the app already reads any output as int8 or float (`Models.kt:74`). This needs a re-export and the app's golden test.
+- **6. Anchors.** The only tall anchors (1:2, 1:3) are at each level's main scale, so 15.9% of real boxes and 33% of OI boxes at 64–90 px have no anchor at IoU 0.5 (audit). Most of the zero-anchor small val targets are the trunk slices of 2.
+- **7. Smaller flaws:**
+  - The real-photo stream never zooms out while composites are on (`zoom_out=p_comp == 0`): only 4.5% of boxed samples are zoomed out. The median scene GT side is 147 px in training, against 109 px in eval.
+  - With `--images-hr`, ClutterZoomOut's feather (4–16 source px) shrinks to 0.5–2.8 px.
+  - RandomIoUCrop turns a partly visible plant whose centre leaves the crop into minable background (1.3% of real-photo and 3.7% of scene samples).
+  - Suspected, not verified: the tracker (IoU 0.3 against the EMA box) drops small boxes while the phone pans; CameraX's YUV→RGB may use limited range; a landscape hold feeds the model a sideways scene.
+- **8. Yardsticks.**
+  - The "small plant" bucket (<25%, 2,208 Y2a targets) holds only 140 targets under 2%; 57% of it is 10–25%.
+  - Open Images is scored without the gate (1).
+  - `box_rules` app AP50 uses 100 candidates and no thresholds. That is not what the phone draws.
+
+### Done tonight
+- `box_rules.same_photos`: boxes equal within 0.01 px. A dump rescaled from another input size (D-052) differs by float rounding (3e-5 px), which stopped the hr640 compare. Test added.
+- Trainer options, off by default (frozen-copy and synthetic tests, `tests/test_mine_protect.py`; full suite 154 passed):
+  - `--mine-protect T`: anchors with IoU ≥ T against a GT, or holding at least half of a GT, are never mined. Part-negative anchors stay minable.
+  - `--neg-floor-empty-only`: the floor applies only to images without positives.
+  - `--no-comp-negatives`: no hard negatives on composites.
+- Data: `manifests/boxes_v3t.parquet` is boxes_v3 without the 4,541 train trunk slices. `manifests/boxes_v3t_thin_ignore.parquet` holds them as ignore regions. Val and test are unchanged.
+- **Queued A/B** (`ops/scripts/ab_mining_d053.sh`, after the candid GPU stages, ~12:15; 3 × ~1 h 20 min). Cumulative arms on the pn recipe (from d046, 3,000 steps, `--part-negatives 0.3`), each compared with the one before:
+  - m1 = pn + `--mine-protect 0.3 --neg-floor-empty-only`;
+  - m2 = m1 + `--no-comp-negatives`;
+  - m3 = m2 + the trunk slices as ignore regions.
+- **Input size so far:** hr640 against ctl on stored val gives Y2a hits +573 and OI +119, but false rectangles +0.14 per photo (+50%). Hits under 10% are +6 (n.s.). hr448 (the matched control) separates size from recipe.
+
+### Proposed next, not done (need a decision or the A/B)
+- Gate: OR with box objectness (τ 0.7–0.8), or gate on the region windows' maximum. Score Open Images with the gate in `box_rules`.
+- Float `boxes` output in the next export.
+- If m1–m3 help: carry them into the full retrain. Then try a stride-8 level or ATSS-style assignment, the in-between tall anchors, zoom-out on the real-photo stream, and per-GT loss weights. All need an export and app check.
+- Yardsticks: add <1% and <2% strata, and treat trunk slices as ambiguous like wildflowers.

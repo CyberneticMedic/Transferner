@@ -1,0 +1,116 @@
+"""D-053 mining options (train_live_head --mine-protect, --neg-floor-empty-only, --no-comp-negatives), on synthetic
+inputs (CPU, no data):
+  - at their defaults the SSD loss and its gradients are the pre-D-051 frozen copy's (and with part negatives on,
+    today's), so runs without the flags are unchanged;
+  - an anchor next to a small plant (IoU 0.3-0.5, not half inside it) is mined today and protected with the flag;
+    a part-sized anchor that --part-negatives makes minable stays minable;
+  - the negative floor applies to every image today and only to images without a positive with the flag;
+  - composites carry negatives=False with --no-comp-negatives and are otherwise the same samples."""
+import tempfile
+from pathlib import Path
+
+import torch
+
+from test_part_negatives import (MODEL, S, _items, _loss_and_grads, _photos, _random_batch, _same,
+                                 _ssd_loss_batched_d049)
+from transferner.train.train_detector import ssd_loss_batched
+from transferner.train.train_live_head import LiveBoxSet
+
+C = 5
+
+
+def _mined(anchors, targets, logits, **kw):
+    st = {}
+    reg = torch.zeros(len(targets), len(anchors), 4)
+    ssd_loss_batched(MODEL, {"bbox_regression": reg, "cls_logits": logits}, anchors, targets, stats=st, **kw)
+    return st["hard"], st["n_neg"]
+
+
+def test_defaults_are_unchanged():
+    for seed in range(4):
+        anchors, targets, reg, logits = _random_batch(seed)
+        no_flags = [{**t, "whole": None} for t in targets]
+        for kw in (dict(), dict(inside_ignore=0.5, neg_floor=32), dict(neg_floor=8)):
+            ref = _loss_and_grads(_ssd_loss_batched_d049, anchors, no_flags, reg, logits, **kw)
+            new = _loss_and_grads(ssd_loss_batched, anchors, no_flags, reg, logits, **kw, mine_protect=0.0,
+                                  neg_floor_empty=False)
+            assert _same(ref, new)
+        kw = dict(inside_ignore=0.5, neg_floor=32, part_negatives=0.3)
+        ref = _loss_and_grads(ssd_loss_batched, anchors, targets, reg, logits, **kw)
+        new = _loss_and_grads(ssd_loss_batched, anchors, targets, reg, logits, **kw, mine_protect=0.0)
+        assert _same(ref, new)
+
+
+def _small_plant_case():
+    """One 30 px plant; anchor 0 is its best match (a 45 px square on it), anchor 1 the neighbour one stride (16 px)
+    over (IoU 0.29 with the plant; it holds 73% of the plant, but only 33% of it lies inside the plant, so
+    inside_ignore does not block it), anchors 2-9 far away. The neighbour has
+    the highest objectness of all unmatched anchors, so it is the first hard negative."""
+    a = [[92.0, 92.0, 137.0, 137.0], [108.0, 92.0, 153.0, 137.0]] + [[300.0 + 10 * k, 300.0, 345.0 + 10 * k, 345.0] for k in range(8)]
+    anchors = torch.tensor(a)
+    targets = [{"boxes": torch.tensor([[100.0, 100.0, 130.0, 130.0]]), "labels": torch.tensor([1])}]
+    logits = torch.zeros(1, len(a), C)
+    logits[0, :, 0] = 2.0                                  # background
+    logits[0, 1, 0] = -3.0                                 # the neighbour looks most like a plant
+    return anchors, targets, logits
+
+
+def test_small_plant_neighbour_is_mined_today_and_protected_with_the_flag():
+    anchors, targets, logits = _small_plant_case()
+    hard, _ = _mined(anchors, targets, logits, inside_ignore=0.5)
+    assert bool(hard[0, 1]), "today: the neighbour is a hard negative"
+    hard, n_neg = _mined(anchors, targets, logits, inside_ignore=0.5, mine_protect=0.3)
+    assert not bool(hard[0, 1]) and not bool(hard[0, 0])
+    assert int(hard.sum()) == int(n_neg[0, 0]) == 3        # the 3 negatives come from elsewhere
+
+
+def test_an_anchor_holding_half_a_tiny_plant_is_protected():
+    anchors = torch.tensor([[100.0, 100.0, 145.0, 145.0], [80.0, 100.0, 125.0, 145.0], [300.0, 300.0, 345.0, 345.0],
+                            [350.0, 350.0, 395.0, 395.0], [10.0, 10.0, 55.0, 55.0], [10.0, 300.0, 55.0, 345.0]])
+    targets = [{"boxes": torch.tensor([[112.0, 112.0, 124.0, 124.0]]), "labels": torch.tensor([1])}]   # 12 px
+    logits = torch.zeros(1, len(anchors), C)
+    logits[0, :, 0] = 2.0
+    logits[0, 1, 0] = -3.0
+    # anchor 1 holds the whole 12 px plant (IoU 0.07): mined today, protected with any threshold
+    assert bool(_mined(anchors, targets, logits)[0][0, 1])
+    assert not bool(_mined(anchors, targets, logits, mine_protect=0.4)[0][0, 1])
+
+
+def test_part_negatives_stay_minable_with_the_flag():
+    anchors = torch.tensor([[100.0, 100.0, 160.0, 160.0], [20.0, 20.0, 430.0, 430.0], [0.0, 0.0, 30.0, 30.0]])
+    targets = [{"boxes": torch.tensor([[20.0, 20.0, 430.0, 430.0]]), "labels": torch.tensor([1]),
+                "whole": torch.tensor([True])}]
+    logits = torch.zeros(1, 3, C)
+    logits[0, :, 0] = 2.0
+    logits[0, 0, 0] = -3.0                                 # a leaf-sized anchor inside the whole plant
+    kw = dict(inside_ignore=0.5, part_negatives=0.3, neg_floor=1)
+    assert bool(_mined(anchors, targets, logits, **kw)[0][0, 0])
+    assert bool(_mined(anchors, targets, logits, **kw, mine_protect=0.3)[0][0, 0])
+
+
+def test_negative_floor_only_on_images_without_positives():
+    anchors, targets, logits = _small_plant_case()
+    empty = {"boxes": torch.zeros(0, 4), "labels": torch.zeros(0, dtype=torch.long)}
+    tg = [targets[0], empty]
+    lg = logits.repeat(2, 1, 1)
+    _, n_neg = _mined(anchors, tg, lg, neg_floor=32)
+    assert n_neg[:, 0].tolist() == [32, 32]
+    _, n_neg = _mined(anchors, tg, lg, neg_floor=32, neg_floor_empty=True)
+    assert n_neg[:, 0].tolist() == [3, 32]
+
+
+def test_composites_without_negatives():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        paths = _photos(root)
+        items = _items(paths)
+        kw = dict(root=root, items=items, size=S, low_light_p=0.0, photo="jitter", wb_p=0.0, p_comp=1.0, p_neg=0.0,
+                  negs=[], vegs=paths, fallback_off=set(), comp_items=items)
+        on, off = LiveBoxSet(**kw), LiveBoxSet(**kw, comp_negatives=False)
+        for s in range(4):
+            torch.manual_seed(s)
+            a = on[0]
+            torch.manual_seed(s)
+            b = off[0]
+            assert all(torch.equal(x, y) for x, y in zip(a[:3], b[:3]))
+            assert a[4][1] is True and b[4][1] is False and len(b[4][0]) == 0

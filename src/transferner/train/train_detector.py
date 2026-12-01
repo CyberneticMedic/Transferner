@@ -245,7 +245,7 @@ def anchors_for(model: SSD, size: int, dev) -> torch.Tensor:
 
 def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thresh: float = 0.5,
                      neg_floor: int = 0, inside_ignore: float = 0.0, part_negatives: float = 0.0,
-                     stats: dict | None = None):
+                     stats: dict | None = None, mine_protect: float = 0.0, neg_floor_empty: bool = False):
     """torchvision's SSD matching + loss (SSDMatcher at 0.5, smooth-L1 on encoded boxes, softmax CE with
     3:1 hard-negative mining, both normalised by the foreground count) for one shared anchor set, vectorised
     over the batch. torchvision loops over images and launches ~700 small kernels per step of 64 (87 ms vs
@@ -271,6 +271,15 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      plant) can be mined as a hard negative. Unflagged boxes, ignore regions and positives keep
                      their rules, so an anchor inside a flagged box and also inside an unflagged one stays
                      blocked. At R = 0, or with no box flagged, the loss is today's, bit for bit.
+    D-053 options (2026-12-01 audit: small plants score low; at both defaults the loss is today's, bit for bit):
+      mine_protect   T > 0: an unmatched anchor with IoU >= T against a GT, or holding >= half of a GT's area, is
+                     never mined. A GT smaller than the smallest anchor (45 px at 448) has one positive (its forced
+                     best anchor) and no anchor half inside it, so inside_ignore protects nothing around it: the
+                     neighbours that see the same plant were its hardest negatives. Anchors part_negatives lets be
+                     mined (a part-sized anchor inside a flagged whole plant) stay minable.
+      neg_floor_empty  neg_floor applies only to images without a positive (plant-free frames); an image with
+                     positives mines 3 x its positives, as torchvision's SSD (the floor of 32 bound on 79% of
+                     real photos: 32 negatives against one small plant).
     stats: if a dict, it receives the (B, A) masks "blocked" (never mined) and "hard" (mined), and "n_neg"."""
     reg, logits = out["bbox_regression"].float(), out["cls_logits"].float()
     B, A, C = logits.shape
@@ -300,7 +309,8 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         cls = torch.where(agn, torch.logsumexp(logits, -1) - torch.logsumexp(logits[..., 1:], -1), cls)
     n_neg = model.neg_to_pos_ratio * fg.sum(1, keepdim=True)
     if neg_floor:
-        n_neg = n_neg.clamp(min=neg_floor)
+        n_neg = (torch.where(fg.sum(1, keepdim=True) == 0, n_neg.clamp(min=neg_floor), n_neg) if neg_floor_empty
+                 else n_neg.clamp(min=neg_floor))
     blocked = fg
     K = max((len(t["ignore"]) for t in targets if t.get("ignore") is not None), default=0)
     if K:
@@ -338,6 +348,16 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
             blocked = blocked | ((ioa >= inside_ignore) & ~part).any(1)
         else:
             blocked = blocked | (ioa.amax(1) >= inside_ignore)
+    if mine_protect > 0:
+        a = anchors0
+        ix = (torch.minimum(gt[..., None, 2], a[:, 2]) - torch.maximum(gt[..., None, 0], a[:, 0])).clamp(min=0)
+        iy = (torch.minimum(gt[..., None, 3], a[:, 3]) - torch.maximum(gt[..., None, 1], a[:, 1])).clamp(min=0)
+        g_area = ((gt[..., 2] - gt[..., 0]) * (gt[..., 3] - gt[..., 1])).clamp(min=1e-6)
+        prot = (iou >= mine_protect) | (ix * iy / g_area[..., None] >= 0.5)                # (B, G, A); padding: iou -1, area 0
+        prot = prot & valid[..., None]
+        if part_negatives > 0 and inside_ignore > 0 and wh is not None and wh.any():
+            prot = prot & ~part
+        blocked = blocked | prot.any(1)
     off = torch.tensor([not t.get("box_loss", True) for t in targets], device=anchors0.device)
     if off.any():
         n_neg = n_neg.masked_fill(off[:, None], 0)

@@ -859,6 +859,22 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - **Under 2% of the frame: 4 → 10 of 99 [+2, +11]**, the only arm so far that moves the tiniest plants. Under 10%: +10 (n.s.). Under 25%: −15 (n.s.).
     - Open Images hits +44 [+15, +74], but false rectangles +0.071 per photo. Training-time plant-free box rate 0.122 → 0.165; scene AP50 0.447 → 0.427.
     - Verdict: ATSS gives tiny plants positives they never had, at a cost in false boxes, most of all on plant-free frames. It is a candidate for the retrain only with the false-box cost paid back, for example by a stricter slider. That needs a matched-precision comparison.
+  - **At matched precision** (each arm at the slider where it draws pn's 0.172 Y2t false rectangles per val photo; app rule B0, all real val photos; interpolated over sliders 0.20–0.50; no intervals):
+
+    | Arm | Slider | Whole-plant hits | <25% | <10% | <2% | Whole-frame brackets drawn |
+    |---|---|---|---|---|---|---|
+    | pn | 0.250 | 19,424 | 879 | 209 | 5 | 19,789 |
+    | ctl | 0.464 | 16,914 | 835 | 182 | 4 | 15,860 |
+    | m1 | 0.297 | 21,365 | 830 | 175 | 4 | 24,775 |
+    | m2 | 0.317 | 21,323 | 840 | 184 | 5 | 24,807 |
+    | m3 | 0.333 | 21,427 | 838 | 188 | 4 | 25,403 |
+    | m4 (ATSS) | 0.342 | 21,433 | 814 | 191 | 9 | 25,629 |
+    | m1a (`--neg-floor-empty-only` alone) | 0.289 | 19,220 | 874 | 200 | 4 | 19,522 |
+
+    - The ~2,000 extra hits of m1–m4 come with ~5,000 more whole-frame brackets: close-ups boxed whole again, which m1's unbounded protection allowed. They are not small plants.
+    - The negative floor alone (m1a) is pn or slightly worse. It is not a lever.
+    - No arm beats pn on plants under 25% or 10% at equal precision. ATSS is the only change that lifts the tiniest (4 → 9 under 2%, against m3).
+    - pn against ctl at equal precision: +2,510 hits, +44 under 25%, +27 under 10%. The part negatives' small-plant "loss" at the default slider is a precision trade, not a loss.
   - **Queued** (`ops/scripts/ab_mining2_d053.sh`, after m4, about 45 minutes each):
     - m1a = pn + `--neg-floor-empty-only`;
     - m1b = pn + `--mine-protect 0.3 --mine-protect-px 64`;

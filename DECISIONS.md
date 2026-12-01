@@ -576,7 +576,7 @@ Newest at the bottom. Format: ID · date · decision · why.
     - (d) Y2a drawn false rectangles fall on the v1/rebox slice, interval below 0.
     - (e) no loss in genus or pool top-1 beyond 0.3 pt, and no rise in the plant-free box rate.
     - (f) Y2 is reported, not used.
-  - If pn passes, the full run follows (~7.4 h). Result: pending.
+  - If pn passes, the full run follows (~7.4 h). Result (2026-12-01): fails (a); see D-052.
 
 ### The mosaic AP50 drop: explained, a metric artifact
 - The 500 test mosaics are deterministic. A third of their tiles are photos with no real box, whose target is the whole hard-edged tile.
@@ -615,3 +615,47 @@ Newest at the bottom. Format: ID · date · decision · why.
   - swipe away and reopen mid-download (Live and Save still work);
   - Cancel from the notification;
   - Task Manager Stop, then resume.
+
+## D-052 Part negatives: result and two variants; the input-size series on high-resolution photos (2026-12-01)
+
+### T2 part negatives (D-051): result
+All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live_d051_ctl` with the app rule B0 at the default slider. Y2a counts 'a wildflower' as ambiguous. Tables: `results/tables/box_partneg{,_pnv1,_pnv2}_d051.csv`.
+
+| val, all 52,376 real photos | ctl | pn (`--part-negatives 0.3`) | V1 (+ `--pn-nested-ignore`) | V2 (+ `--pn-unflag "a wildflower"`) |
+|---|---|---|---|---|
+| drawn false rectangles per photo (Y2a) | 0.290 | 0.172 (−41%) | 0.189 (−35%) | 0.186 (−36%) |
+| app-rule AP50 (Y2a) | 0.604 | 0.723 | 0.716 | 0.702 |
+| whole-plant hits (Y2a) | 19,133 | +345 | +294 | +283 |
+| small whole plants hit (< 25% of the frame, 2,208 targets) | 985 | −59 [−78, −37] | −87 [−116, −57] | −63 [−83, −41] |
+| Open Images val hits (human boxes, 4,869) | 1,294 | −14 [−32, +4] | +8 [−19, +36] | +1 [−16, +17] |
+| Open Images val AP50 | 0.251 | 0.261 | 0.262 | 0.256 |
+| genus top-1 / pool top-1 / plant-free box rate | 0.786 / 0.863 / 0.101 | 0.787 / 0.863 / 0.097 | 0.786 / 0.863 / 0.099 | 0.786 / 0.862 / 0.096 |
+
+- **pn fails the pre-set rule** on (a): small plants −2.7% against a 2% limit; on the v1/rebox slice −12 of 284, in scenes −12 of 219. It also misses (b) by its point estimate (Open Images hits −1.08%). It passes (c), (d) and (e).
+- **The variants (user 2026-11-30: "Run both and compare"; each changes one thing in pn):**
+  - V1: whole-plant boxes nested in a larger box become ignore regions instead of background; 61,264 boxes on 45,277 photos.
+  - V2: 'a wildflower' boxes, mostly flower heads, are not flagged as whole plants; 87,511 targets.
+  - Neither recovers the small plants. V1 recovers Open Images (+8) but loses the most small plants. V2 is pn with less precision.
+- **By eye** (48 of the small targets ctl finds and an arm loses; contact sheet made from `lost_small.py`, not kept): about half are real small plants (ferns, moss, low shrubs, pennywort, one distant tree). The rest are plant parts (held stems, grass seed heads) and trunk-only 'a tree' boxes. Ferns are the largest group lost by all three arms (pn loses 32 of its 84).
+- **Decision: the user's** (the 2% limit was set by us, before results). On the table: 41% fewer false boxes and +0.12 AP50, against 59 of the 985 small plants found today. Flags: `--part-negatives`, `--pn-nested-ignore`, `--pn-unflag` (off by default; bit-identical when off; pytest).
+
+### Input size on high-resolution photos
+- **User (2026-11-30):** "See if a larger image size would be beneficial (like 720p)", 200 ms on average with jumps to 300 acceptable; then "Do 640 and download higher resolution images", "Enqueue the 576 run and then the 720 ... (conditional on higher resolution photos). Also make sure to include photos below the training resolution on these runs as well as true negatives", and "All arms on high-res".
+- **Photos:** `data/download_hr.py` fetched 1,280 px copies of the detector's boxed photos (iNat originals, 2,048 px). The stored copies are 640 px, made from iNat's 1,024 px "large".
+  - `manifests/images_hr.parquet`: 427,244 rows. Status: ok 425,315 (val 68,189), skipped_small 1,923 (original ≤ 640 px), failed 5, rejected_mismatch 1.
+  - A copy is ok only if its aspect ratio is within 1% and its phash at the stored size is within 6 bits.
+  - Pixel audit of 3,049 random ok copies, area-resized to the stored size: mean absolute difference median 3.3/255, max 12.0/255; aspect within 0.27%.
+- **Trainer** (`train_live_head.py`, off by default; bit-identical when off, frozen-copy tests):
+  - `--images-hr MANIFEST`: the real-photo, real-scene, composite and whole-frame streams decode the ok copy; every other photo reads its stored copy. Photos below the training size stay in: 1,844 boxed photos at 720, and 1,275,456 whole-frame photos that have no copy. Open Images, plant-free frames, vegetation scenes and every val/test yardstick keep their stored copies.
+  - `--img-negatives P` with `--negatives-manifest`: plant-free frames take a share P of the whole-frame stream, with a uniform target ×0.5, no teacher and no box loss. With P 0.10 they are 11.25% of samples per step.
+  - `--min-negative-share F` aborts a run whose plant-free frames are below F of the distinct training images. Today's `negatives.parquet` gives 3.68%. `negatives_v2.parquet` (366,119 train frames, 14.8%) can be used after its OWLv2 vegetation screen.
+  - Review fixes carried in: the share check allows a 1e-9 tolerance, and the abort message's suggested value passes its own check. Note that `--max-steps` cannot lengthen a run past `--epochs` passes.
+- **Memory:** a 720 px smoke at batch 32+96 ran out of memory at the first step; the step-0 eval worked. `cls_logits` is anchors × 1,399 per photo.
+  - A probe peaked at 16.5 GiB for 448 × 128, 16.6 GiB for 640 × 64 and 21.2 GiB for 720 × 64.
+  - All four high-res arms therefore use batch 16+48 for 6,000 steps, the same 384K samples as ctl's 32+96 × 3,000. 720 falls back to 12+36 × 8,000 if it runs out of memory.
+- **Queue** (`ops/scripts/gpu_queue_hr_d051.sh`, started 2026-12-01 01:00; replaces stages 2–4 of `gpu_queue_d051.sh`, whose 640 arm was on the stored photos). The arms run in the user's order: `hr640`, `hr576`, `hr720`, then `hr448`, the matched control.
+  - Each arm is scored on val twice: on the stored copies (today's 640×480 analysis frame) and on the high-res copies (an analysis frame raised to match). It is also scored on Open Images.
+  - `dump_val.py --images-hr` and `--rescale 448` write boxes in the 448 frame, so `box_rules compare` applies.
+  - Comparisons: each arm against ctl on stored val, and 640/576/720 against hr448 on high-res val.
+  - Then the clutter zoom-out arm (czo) is scored against zo, and the negatives v2 OWLv2 screen runs (~3.7 h).
+- Shipping a larger input also needs the app's analysis frame raised: today ImageAnalysis is 640×480. Result: pending.

@@ -457,14 +457,19 @@ WHOLE_BIT = 1 << 24          # a label bit marking a whole-plant target while it
 class BoxSet(Dataset):
     def __init__(self, root, items: list, size: int, train: bool, low_light_p: float = 0.0, photo: str = "ssd",
                  zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None, whole: dict | None = None,
-                 zoom_fn=None):
+                 zoom_fn=None, hr=None):
         """ignore: {path: frac boxes} that are neither positive nor negative for the SSD loss (D-046b: boxes the
         BioCLIP check rejected on photos that keep others); they ride through the same crop as the targets.
         whole: {path: bool per target box (as in items)}, True for a whole-plant target (load_items(whole=...));
         sample_whole() returns the flags of the boxes that survive the crop (D-051 part negatives).
         zoom_fn: (uint8 image, pixel xyxy boxes) -> (image, boxes), a zoom-out of train views that replaces
-        RandomZoomOut's flat fill (D-051: the flat fill's hard edges taught the model not to box a hard-edged photo)."""
+        RandomZoomOut's flat fill (D-051: the flat fill's hard edges taught the model not to box a hard-edged photo).
+        hr: {stored path: path of a verified higher-resolution copy of the same image} (anything with .get, e.g.
+        train_live_head.HrCopies; --images-hr): a listed photo is decoded from its copy, which its fractional boxes
+        and ignore boxes fit unchanged; every other photo from its stored path. ignore and whole stay keyed by the
+        stored path. None: the stored path always (the code before --images-hr)."""
         self.root, self.items, self.size, self.train, self.low_light_p = root, items, size, train, low_light_p
+        self.hr = hr
         self.zoom_fn = zoom_fn if train else None
         if self.zoom_fn is not None:
             zoom_out = False
@@ -496,7 +501,8 @@ class BoxSet(Dataset):
         The flag rides through the crop and flip as a high label bit (WHOLE_BIT), as ignore boxes ride as label 0
         (D-049); the transforms never read label values, so the image, boxes and labels are those of sample()."""
         path, frac, lab = self.items[i]
-        img = decode_image(str(self.root / path), mode=ImageReadMode.RGB)
+        src = path if self.hr is None else self.hr.get(path, path)
+        img = decode_image(str(self.root / src), mode=ImageReadMode.RGB)
         h, w = img.shape[-2:]
         ig = self.ignore.get(path)
         n_ig = 0 if ig is None else len(ig)
@@ -535,12 +541,13 @@ def collate(batch):
 
 
 def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, genera: list | None = None,
-               whole: dict | None = None):
+               whole: dict | None = None, whole_excl: tuple = ()):
     """-> genera (sorted, train), family_of (per genus), {split: [(path, frac boxes, labels)]}, image genus per split.
     genera: a fixed genus list (a trained checkpoint's labels.json); photos of other genera are dropped.
     whole: if a dict, it is filled with {path: bool per box, aligned with the item's boxes}: True where the box's
     OWLv2 prompt is a whole-plant prompt, i.e. not a part (eval/box_rules.PART_PROMPTS, the Y2 split: a leaf, a
-    flower, a fruit, a tree trunk) and not a full-frame fallback box (D-051 part negatives)."""
+    flower, a fruit, a tree trunk) and not a full-frame fallback box (D-051 part negatives). whole_excl: prompts that
+    are not flagged either (D-051 variant V2: "a wildflower", mostly single flower heads by eye)."""
     bx = pd.read_parquet(root / boxes_path)
     ex_p = root / "manifests/exclude_uuids.parquet"            # D-045: homonym (wrong-species) rows
     if ex_p.exists():
@@ -582,9 +589,29 @@ def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, gene
         end = np.append(start[1:], len(d))
         splits[split] = [(path[s], xy[s:e], lab[s:e]) for s, e, k in zip(start, end, sel) if k]
         if whole is not None:
-            wh = (d.prompt.notna() & ~d.prompt.isin(PART_PROMPTS) & ~d.fallback.astype(bool)).to_numpy()
+            wh = (d.prompt.notna() & ~d.prompt.isin(PART_PROMPTS) & ~d.prompt.isin(whole_excl)
+                  & ~d.fallback.astype(bool)).to_numpy()
             whole.update({path[s]: wh[s:e] for s, e, k in zip(start, end, sel) if k})
     return genera, family_of, families, splits
+
+
+def nested_whole_boxes(root, boxes_path: str, fallback: str, paths: set) -> dict:
+    """D-051 variant V1: the whole-plant OWLv2 boxes that drop_nested removes (>= 90% inside a larger kept box), as
+    {path: frac boxes} for the given photos. Part negatives would otherwise mine them as background; passed as ignore
+    regions they are neither positive nor negative (a small separate plant inside a shrub's box is not taught as
+    'not a plant'). Same row filters as load_items."""
+    bx = pd.read_parquet(root / boxes_path)
+    ex_p = root / "manifests/exclude_uuids.parquet"
+    if ex_p.exists():
+        bx = bx[~bx.uuid.isin(set(pd.read_parquet(ex_p, columns=["uuid"]).uuid))]
+    if fallback == "drop":
+        bx = bx[~bx.fallback]
+    bx = bx.reset_index(drop=True)
+    dropped = bx.drop(drop_nested(bx).index)
+    dropped = dropped[dropped.prompt.notna() & ~dropped.prompt.isin(PART_PROMPTS) & ~dropped.fallback.astype(bool)]
+    dropped = dropped.merge(pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"]), on="uuid")
+    dropped = dropped[dropped.path.isin(paths)]
+    return {p: d[["x0", "y0", "x1", "y1"]].to_numpy(np.float32) for p, d in dropped.groupby("path", sort=False)}
 
 
 # ------------------------------------------------------------------------------------------ eval

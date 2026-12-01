@@ -28,6 +28,25 @@ more boxed sources and two more yardsticks.
   oi_ap50      class-agnostic AP50 on Open Images validation photos (hash halves: val / test), detections on
                ignore regions removed; oi_app_ap50 with the app's box rules
 A checkpoint with fewer genera (D-045 perennials) starts the new genus rows from the mean of its family's rows.
+True negatives (user rule 2026-11-30: plant-free frames are at least 10% of the training images and of the samples):
+  --negatives-manifest  the manifest the training plant-free frames and vegetation scenes come from (e.g.
+                        manifests/negatives_v2.parquet); the val/test yardsticks always read manifests/negatives.parquet
+  --img-negatives P     a share P of the whole-frame stream's samples are plant-free frames, made and scored exactly as
+                        the boxed stream's (uniform whole-frame target x --neg-image-weight, no teacher, no box loss)
+  --min-negative-share F  abort before training when either share printed at start-up is below F (the rule: 0.10)
+Run length: a run is --epochs passes over the whole-frame stream (d046: 3 x 16,817 = 50,451 steps). Plant-free frames
+from --img-negatives P take a share P of that stream's samples, so a run of the same length sees (1 - P) of the plant
+photos it saw before; to see more, raise --epochs (at P = 0.10, --epochs 4 = 67,268 steps sees 3.6 passes' worth of
+plant photos against d046's 3). --max-steps cannot lengthen a run: the loop still stops after --epochs passes (a larger
+value only stretches the cosine schedule past the last step), and any --max-steps marks a smoke run (no test split, no
+results-table row).
+High-resolution photos (user 2026-11-30: train at 576 and 720 px on the higher-resolution photos, keep the photos below
+the training resolution, include true negatives):
+  --images-hr M   manifests/images_hr.parquet (data/download_hr.py): the real-photo, real-scene, composite and
+                  whole-frame streams decode a photo's 1,280 px copy where the manifest's status is 'ok' (identity-
+                  checked against the stored copy, so the fractional boxes fit it unchanged) and every other photo
+                  from its stored copy (max side 640), so no photo is dropped. Open Images photos, plant-free frames,
+                  vegetation scenes and every val/test yardstick keep their stored copies (comparable across runs).
   python -m transferner.train.train_live_head --name mnv4_live
   python -m transferner.train.train_live_head --eval-only artifacts/detector/mnv4_live/best.pt --size 384"""
 from __future__ import annotations
@@ -53,7 +72,7 @@ from ..eval.metrics import coco_map
 from ..utils.config import data_root, load
 from ..utils.csvlog import RunLog
 from .train_detector import (BoxSet, Net, anchors_for, app_boxes, build, collate, detect, evaluate, field_degrade,
-                             forward_raw, load_items, photometric, python_headers_for_triton, ssd_loss_batched,
+                             forward_raw, load_items, nested_whole_boxes, photometric, python_headers_for_triton, ssd_loss_batched,
                              use_shift_add_depthwise, white_balance)
 
 
@@ -87,13 +106,91 @@ def teacher(root, out_path, genera, args) -> pd.DataFrame:
     return pd.DataFrame({"uuid": meta.uuid.to_numpy(), "tidx": list(idx), "tp": list(prob)})
 
 
+HR_OK = "ok"                   # data/download_hr.py: the only status whose copy passed the identity check
+HR_STREAMS = ("boxed photos", "real scenes", "composite plants", "whole-frame photos")   # main()'s sources that read hr
+
+
+class HrCopies:
+    """--images-hr: {stored path: its high-resolution copy's path}, both relative to the data root, held as two sorted
+    fixed-width byte arrays. Every training dataset holds it and the DataLoader workers are forked: a dict of ~430K
+    Python strings would be copied into each of the ~24 workers page by page as lookups touch refcounts; these arrays
+    are only read. get() is dict.get."""
+
+    def __init__(self, stored, copies):
+        keys = np.array([str(p).encode() for p in stored], dtype=bytes)
+        vals = np.array([str(p).encode() for p in copies], dtype=bytes)
+        assert len(keys) == len(vals) and len(np.unique(keys)) == len(keys), "one copy per stored path"
+        o = np.argsort(keys, kind="stable")                   # the order searchsorted compares in
+        self.keys, self.vals = keys[o], vals[o]
+
+    def __len__(self):
+        return len(self.keys)
+
+    def get(self, path, default=None):
+        k = str(path).encode()
+        i = int(np.searchsorted(self.keys, k))
+        if i < len(self.keys) and self.keys[i] == k:
+            return self.vals[i].decode()
+        return default
+
+
+def hr_copies(root, manifest: str):
+    """--images-hr -> (HrCopies, the usable rows (path, path_hr, long side), counts). The manifest is data/download_hr
+    .py's: one row per uuid; path_hr is relative to the data root and set for status 'ok' only, the copies that passed
+    its identity check (aspect ratio within 1% and phash at the stored size within 6 bits of the stored copy's), so the
+    fractional boxes fit them unchanged. Any other status (skipped_small: original <= 640 px; rejected_mismatch;
+    failed), an 'ok' row without path_hr, a uuid not in images.parquet and a copy missing on disk leave that photo on
+    its stored copy."""
+    m = pd.read_parquet(root / manifest, columns=["uuid", "path_hr", "status", "w_hr", "h_hr"])
+    st = m.status.astype("string")
+    status = {str(k): int(v) for k, v in st.fillna("<missing>").value_counts().items()}
+    is_ok = (st == HR_OK).fillna(False).to_numpy(bool)
+    has = m.path_hr.notna().to_numpy(bool)
+    ok = m[is_ok & has].merge(pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"]), on="uuid",
+                              how="left")
+    no_image = ok.path.isna().to_numpy(bool)
+    ok = ok[~no_image]
+    on_disk = np.array([(root / str(p)).is_file() for p in ok.path_hr], bool)
+    ok = ok[on_disk]
+    rows = pd.DataFrame({"path": ok.path.astype(str).to_numpy(), "path_hr": ok.path_hr.astype(str).to_numpy(),
+                         "long": np.fmax(pd.to_numeric(ok.w_hr).to_numpy(float, na_value=np.nan),
+                                         pd.to_numeric(ok.h_hr).to_numpy(float, na_value=np.nan))})
+    info = {"rows": len(m), "status": status, "usable": len(rows), "ok_without_path": int((is_ok & ~has).sum()),
+            "not_in_images": int(no_image.sum()), "missing_on_disk": int((~on_disk).sum())}
+    return HrCopies(rows.path, rows.path_hr), rows, info
+
+
+def hr_line(manifest: str, info: dict) -> str:
+    st = ", ".join(f"{k} {v:,}" for k, v in sorted(info["status"].items(), key=lambda kv: -kv[1]))
+    skip = [f"{info[k]:,} {k.replace('_', ' ')}" for k in ("ok_without_path", "not_in_images", "missing_on_disk") if info[k]]
+    return (f"--images-hr {manifest}: {info['usable']:,} usable high-res copies of {info['rows']:,} rows ({st}"
+            + (f"; 'ok' rows left on their stored copy: {', '.join(skip)}" if skip else "") + ")")
+
+
+def hr_usage(rows: pd.DataFrame, streams: dict, size: int, stored_long: pd.Series | None = None) -> str:
+    """How many distinct photos of each training stream read a high-res copy, and (with stored_long, {stored path: long
+    side}) how many are read at a long side below the training size: kept, as the user asked (2026-11-30)."""
+    hr_long = pd.Series(rows["long"].to_numpy(float), index=pd.Index(rows["path"]))
+    used, below = [], []
+    for k, paths in streams.items():
+        idx = pd.Index(pd.unique(np.asarray(paths, dtype=object)))
+        use = idx.isin(hr_long.index)
+        used.append(f"{k} {int(use.sum()):,} of {len(idx):,}")
+        if stored_long is not None:
+            long = np.where(use, hr_long.reindex(idx).to_numpy(float), stored_long.reindex(idx).to_numpy(float))
+            below.append(f"{k} {int((long < size).sum()):,}")
+    return ("high-res copies read: " + ", ".join(used) + "; every other photo reads its stored copy"
+            + (f"; read at a long side below the {size} px training size (kept): " + ", ".join(below) if below else ""))
+
+
 class ImgSet(Dataset):
     """Unboxed photos for the whole-frame loss: random resized crop (walking framing), flip, photometric
-    distortion, then the field artefacts incl. low light."""
+    distortion, then the field artefacts incl. low light. hr: as BoxSet's (--images-hr)."""
 
-    def __init__(self, root, paths, labels, tidx, tp, size, low_light_p, photo="ssd", wb_p=0.0):
+    def __init__(self, root, paths, labels, tidx, tp, size, low_light_p, photo="ssd", wb_p=0.0, hr=None):
         self.root, self.paths, self.labels, self.tidx, self.tp = root, paths, labels, tidx, tp
         self.size, self.low_light_p, self.wb_p = size, low_light_p, wb_p
+        self.hr = hr
         self.tf = v2.Compose([v2.RandomResizedCrop(size, scale=(0.2, 1.0), antialias=True), v2.RandomHorizontalFlip(),
                               photometric(photo)])
 
@@ -101,11 +198,47 @@ class ImgSet(Dataset):
         return len(self.paths)
 
     def __getitem__(self, i):
-        img = self.tf(decode_image(str(self.root / self.paths[i]), mode=ImageReadMode.RGB))
+        p = self.paths[i]
+        img = self.tf(decode_image(str(self.root / (p if self.hr is None else self.hr.get(p, p))), mode=ImageReadMode.RGB))
         if self.wb_p and float(torch.rand(())) < self.wb_p:
             img = white_balance(img)
         img = field_degrade(img, self.size, self.low_light_p)
         return img, int(self.labels[i]), torch.from_numpy(self.tidx[i].astype(np.int64)), torch.from_numpy(self.tp[i].astype(np.float32))
+
+
+IMG_NEG_LABEL = -1             # whole-frame stream label of a plant-free frame (--img-negatives)
+
+
+class ImgNegatives(Dataset):
+    """--img-negatives: the whole-frame stream with plant-free frames mixed in. Each sample is, with probability p, a
+    plant-free frame instead of the sampled photo (as LiveBoxSet's p_neg does for the boxed stream). The frame is made
+    exactly as LiveBoxSet.negative makes the boxed stream's (random resized crop 35-100%, flip, photometric, white
+    balance, field artefacts) and carries label IMG_NEG_LABEL and an all-zero teacher: whole_frame_loss gives it the
+    boxed stream's uniform target at --neg-image-weight and no KD term, and the whole-frame stream has no box loss.
+    main() builds it only for p > 0; at p = 0 it draws nothing and returns base[i]."""
+
+    def __init__(self, base: ImgSet, negs, p: float, photo: str = "ssd"):
+        self.base, self.negs, self.p = base, negs, p
+        self.k = int(np.asarray(base.tidx).shape[1])
+        self.bg_tf = v2.Compose([v2.RandomResizedCrop(base.size, scale=(0.35, 1.0), antialias=True), v2.RandomHorizontalFlip(),
+                                 photometric(photo)])                       # LiveBoxSet.bg_tf
+
+    def __len__(self):
+        return len(self.base)
+
+    def negative(self):
+        """LiveBoxSet.negative: _bg(negs) then _finish, the same draws in the same order."""
+        p = self.negs[int(torch.randint(0, len(self.negs), ()))]
+        img = self.bg_tf(decode_image(str(self.base.root / p), mode=ImageReadMode.RGB))
+        if self.base.wb_p and float(torch.rand(())) < self.base.wb_p:
+            img = white_balance(img)
+        img = field_degrade(img, self.base.size, self.base.low_light_p)
+        return img, IMG_NEG_LABEL, torch.zeros(self.k, dtype=torch.int64), torch.zeros(self.k, dtype=torch.float32)
+
+    def __getitem__(self, i):
+        if self.p and float(torch.rand(())) < self.p:
+            return self.negative()
+        return self.base[i]
 
 
 class MosaicBoxSet(Dataset):
@@ -113,11 +246,11 @@ class MosaicBoxSet(Dataset):
     observation photos are close-ups whose box is mostly the whole frame (regional test: median top box 93% of
     the frame), so the live view drew no useful box. Mosaics teach several smaller plants per frame. A mosaic
     has no single genus, so its image label is 0 (ignored by the image loss). With train=False and p=1 it
-    builds deterministic mosaics of consecutive photos for the mosaic validation metric."""
+    builds deterministic mosaics of consecutive photos for the mosaic validation metric. hr: as BoxSet's."""
 
-    def __init__(self, root, items, size, train, p, low_light_p=0.0, seed=0):
-        self.full = BoxSet(root, items, size, train, low_light_p)
-        self.tile = BoxSet(root, items, size // 2, train, low_light_p)
+    def __init__(self, root, items, size, train, p, low_light_p=0.0, seed=0, hr=None):
+        self.full = BoxSet(root, items, size, train, low_light_p, hr=hr)
+        self.tile = BoxSet(root, items, size // 2, train, low_light_p, hr=hr)
         self.size, self.p, self.train = size, p, train
         self.n = len(items) if train else len(items) // 4
 
@@ -200,20 +333,23 @@ class LiveBoxSet(Dataset):
     weight[K_SOFT], uniform, box_loss). whole (D-051 part negatives) is one bool per box, True for a whole-plant
     target covering >= pn_min_frame of the training view on a real-photo stream photo listed in `whole` (the caller
     lists only non-scene photos); it is empty on every other sample (composites, plant-free frames, Open Images,
-    the real-scene stream), where the SSD loss keeps today's rule."""
+    the real-scene stream), where the SSD loss keeps today's rule.
+    hr (--images-hr; as BoxSet's): the real-photo stream, the real-scene stream and the composites' cut-outs decode a
+    listed photo's high-resolution copy; plant-free frames, vegetation scenes and Open Images photos never do."""
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
                  p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
-                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat"):
+                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None):
         self.root, self.items, self.size = root, items, size
+        self.hr = hr
         self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
-                           whole=whole)
+                           whole=whole, hr=hr)
         self.pn_min_frame = pn_min_frame
         self.p_comp, self.p_neg, self.negs, self.vegs = p_comp, p_neg, negs, vegs
         self.p_oi, self.oi_items, self.p_scene, self.scene_items = p_oi, oi_items, p_scene, scene_items
         zoom_fn = ClutterZoomOut(root, vegs) if scene_zoom_out and scene_zoom_fill == "clutter" else None
         self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=scene_zoom_out, wb_p=wb_p, ignore=ignore,
-                             zoom_fn=zoom_fn) if p_scene else None)
+                             zoom_fn=zoom_fn, hr=hr) if p_scene else None)
         self.oi_tf = v2.Compose([photometric(photo), v2.RandomResizedCrop(size, scale=(0.4, 1.0), antialias=True),
                                  v2.RandomHorizontalFlip(), v2.SanitizeBoundingBoxes(min_size=2)])
         self.fallback_off, self.comp_items = fallback_off, comp_items
@@ -248,7 +384,7 @@ class LiveBoxSet(Dataset):
         boxes, labels, areas = [], [], []
         for _ in range(int(torch.randint(1, 4, ()))):
             path, frac, lab = self.comp_items[int(torch.randint(0, len(self.comp_items), ()))]
-            src = decode_image(str(self.root / path), mode=ImageReadMode.RGB)
+            src = decode_image(str(self.root / (path if self.hr is None else self.hr.get(path, path))), mode=ImageReadMode.RGB)
             h, w = src.shape[-2:]
             x0, y0, x1, y1 = (np.asarray(frac[0], np.float32) * np.array([w, h, w, h], np.float32)).tolist()
             mx, my = 0.1 * (x1 - x0), 0.1 * (y1 - y0)
@@ -335,6 +471,116 @@ def collate_live(batch):
             (list(ign), list(neg_ok), list(whole)))
 
 
+def whole_frame_loss(il, nbx: int, genus, y, tidx, tp, kd: float, neg_image_weight: float, live: bool):
+    """One step's whole-frame loss -> (l_hard, l_kd, l_img); every tensor on the logits' device. il: the batch's image
+    logits, the nbx boxed samples first. Live recipe: genus is the boxed stream's soft target (idx, weight, uniform,
+    box_loss): a photo its genus, a composite its pasted genera by area, a plant-free frame (uniform) the uniform
+    target -neg_image_weight x mean log p; the whole-frame stream's photos their label (CE) and its plant-free frames
+    (label IMG_NEG_LABEL, --img-negatives) the same uniform target; l_hard is the sum over both streams over the
+    number of samples with a target. Otherwise genus is the boxed photo's genus label (mosaics 0, ignored). l_kd:
+    BioCLIP's distribution on the whole-frame stream's photos, its plant-free frames left out of the mean. With no
+    plant-free frame in the whole-frame stream the ops are those of the trainer before --img-negatives."""
+    neg = y == IMG_NEG_LABEL
+    any_neg = bool(neg.any())
+    if live:
+        sidx, sw, uni, _ = genus
+        lpb = F.log_softmax(il[:nbx], -1)
+        per = -(sw * lpb.gather(1, sidx)).sum(1)
+        per = torch.where(uni, -neg_image_weight * lpb.mean(1), per)
+        has = uni | (sw.sum(1) > 0)
+        if any_neg:
+            iu, pos = il[nbx:], ~neg
+            l_un = (F.cross_entropy(iu[pos], y[pos], reduction="sum")
+                    + (-neg_image_weight * F.log_softmax(iu[neg], -1).mean(1)).sum())
+        else:
+            l_un = F.cross_entropy(il[nbx:], y, reduction="sum")
+        l_hard = (per[has].sum() + l_un) / max(1, int(has.sum()) + len(y))
+    else:
+        if any_neg:
+            raise ValueError("plant-free frames in the whole-frame stream need the live recipe's uniform target")
+        hard = torch.cat([genus - 1, y])                          # mosaics: genus 0 -> -1, ignored
+        l_hard = F.cross_entropy(il, hard, ignore_index=-1)
+    logp = F.log_softmax(il[nbx:], -1)
+    if any_neg:
+        l_kd = -(tp * logp.gather(1, tidx)).sum(1)[~neg].sum() / max(1, int((~neg).sum()))
+    else:
+        l_kd = -(tp * logp.gather(1, tidx)).sum(1).mean()
+    l_img = (1 - kd) * l_hard + kd * l_kd
+    return l_hard, l_kd, l_img
+
+
+def sample_share(p_box: float, batch_box: int, p_img: float, batch_img: int) -> float:
+    """Expected share of plant-free frames among one step's samples."""
+    return (p_box * batch_box + p_img * batch_img) / (batch_box + batch_img)
+
+
+def negative_share(sources: dict, plant_free, p_box: float, batch_box: int, p_img: float, batch_img: int) -> dict:
+    """The true-negative shares of a training run (user rule 2026-11-30: both at least 10%).
+    images: plant-free frames read / distinct images read. sources maps each plant source the streams read (boxed
+    photos, composite plants, real scenes, Open Images plants, vegetation scenes, whole-frame photos) to its paths; the
+    streams overlap (a boxed photo is also a whole-frame photo), so images are counted once, and a frame that is
+    also listed as a plant source is not counted as a negative. samples: sample_share."""
+    neg, seen, counts = set(plant_free), set(), {}
+    for k, paths in sources.items():
+        s = set(paths)
+        counts[k] = len(s)
+        seen |= s
+    n_neg = len(neg - seen)
+    n_all = len(seen | neg)
+    return {"images": n_neg / max(1, n_all), "samples": sample_share(p_box, batch_box, p_img, batch_img), "n_neg": n_neg,
+            "n_all": n_all, "n_plant_free": len(neg), "counts": counts, "p_box": p_box, "batch_box": batch_box, "p_img": p_img,
+            "batch_img": batch_img}
+
+
+def share_line(s: dict) -> str:
+    srcs = ", ".join(f"{k} {v:,}" for k, v in s["counts"].items())
+    clash = s["n_plant_free"] - s["n_neg"]
+    return (f"true negatives: {s['images']:.2%} of training images ({s['n_neg']:,} plant-free train frames / {s['n_all']:,} "
+            f"distinct train images read: {srcs}, plant-free {s['n_plant_free']:,}"
+            + (f", {clash:,} of them also a plant source, not counted" if clash else "")
+            + f"), {s['samples']:.2%} of samples per step (({s['p_box']:g} x {s['batch_box']} + {s['p_img']:g} x "
+              f"{s['batch_img']}) / {s['batch_box'] + s['batch_img']})")
+
+
+SHARE_TOL = 1e-9     # the shares are float ratios: a run exactly at the floor (0.12 x 24 + 0.12 x 64 over 88 computes
+                     # 0.11999999999999998) is not short
+
+
+def frames_needed(floor: float, other: int) -> int:
+    """The fewest plant-free train frames k with k / (k + other) >= floor (share_shortfall's test, SHARE_TOL included)."""
+    k = max(0, math.ceil(floor * other / (1 - floor) - 1e-6))
+    while k / max(1, k + other) < floor - SHARE_TOL:
+        k += 1
+    return k
+
+
+def img_negatives_needed(floor: float, p_box: float, batch_box: int, batch_img: int) -> float:
+    """The smallest --img-negatives on a 0.0001 grid whose sample_share passes share_shortfall's test at floor (counted
+    in whole 0.0001 steps, so the value printed with :g parses back to the same float). >= 1 when none can."""
+    k = max(0, math.ceil((floor * (batch_box + batch_img) - p_box * batch_box) / batch_img * 1e4 - 1e-6))
+    while k < 10_000 and sample_share(p_box, batch_box, k / 1e4, batch_img) < floor - SHARE_TOL:
+        k += 1
+    return k / 1e4
+
+
+def share_shortfall(s: dict, floor: float) -> str:
+    """'' when both shares reach floor (within SHARE_TOL), else what falls short and what would reach it; a suggested
+    value passes this same test."""
+    out = []
+    if s["images"] is not None and s["images"] < floor - SHARE_TOL:
+        other = s["n_all"] - s["n_neg"]
+        out.append(f"plant-free frames are {s['images']:.2%} of the training images; {floor * 100:g}% needs at least "
+                   f"{frames_needed(floor, other):,} plant-free train frames beside the {other:,} other images "
+                   f"(a larger --negatives-manifest)")
+    if s["samples"] < floor - SHARE_TOL:
+        p = img_negatives_needed(floor, s["p_box"], s["batch_box"], s["batch_img"])
+        fix = (f"needs --img-negatives >= {p:g} at --negatives {s['p_box']:g}" if p < 1 else
+               f"is out of reach of --img-negatives (a share below 1) at --negatives {s['p_box']:g}: raise --negatives")
+        out.append(f"plant-free frames are {s['samples']:.2%} of the samples per step; {floor * 100:g}% {fix} "
+                   f"(batch {s['batch_box']}+{s['batch_img']})")
+    return "; ".join(out)
+
+
 def oi_items(root, split: str) -> list:
     """Open Images plant photos as (path, target boxes, ignore boxes, negatives allowed): OI train -> train; OI
     validation split by a hash of the image id into val and test halves."""
@@ -358,6 +604,29 @@ def oi_items(root, split: str) -> list:
         both = ("tree_" in ver) and ("plant_" in ver)          # Tree and Plant both human-checked: unboxed = background
         out.append((path, xy[a:b][tgt[a:b]], xy[a:b][~tgt[a:b]], both))
     return out
+
+
+NEG_EVAL_MANIFEST = "manifests/negatives.parquet"      # the val/test plant-free and composite yardsticks, always
+
+
+def negative_frames(root, manifest: str = NEG_EVAL_MANIFEST):
+    """-> (plant-free train frames, vegetation train scenes, the yardsticks' manifest). The training frames come from
+    `manifest` (--negatives-manifest); the val/test yardsticks always read NEG_EVAL_MANIFEST, so runs on a larger
+    negatives set stay comparable. A train frame listed in the yardsticks' val or test split, or not on disk, is dropped
+    (on NEG_EVAL_MANIFEST itself neither happens: its hash splits are disjoint and every file is present)."""
+    negm = pd.read_parquet(root / manifest)
+    nege = negm if manifest == NEG_EVAL_MANIFEST else pd.read_parquet(root / NEG_EVAL_MANIFEST)
+    held = set(nege.loc[nege.split.isin(["val", "test"]), "path"])
+    out = []
+    for kind in ("plant_free", "vegetation"):
+        p = negm[(negm.kind == kind) & (negm.split == "train")].path.to_numpy()
+        leak = np.array([q in held for q in p], bool)
+        gone = np.array([not lk and not (root / q).exists() for q, lk in zip(p, leak)], bool)
+        if leak.any() or gone.any():
+            print(f"{manifest} {kind}: {int(leak.sum()):,} train frames dropped as val/test frames of {NEG_EVAL_MANIFEST}, "
+                  f"{int(gone.sum()):,} not on disk; {int((~leak & ~gone).sum()):,} kept", flush=True)
+        out.append(p[~leak & ~gone])
+    return out[0], out[1], nege
 
 
 class OIEval(Dataset):
@@ -639,7 +908,7 @@ def eval_only(root, args, init, genera, family_of, splits, size, gi, dev) -> Non
     bx = pd.read_parquet(root / args.boxes, columns=["uuid", "fallback"]).merge(
         pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"]), on="uuid")
     fb_paths = set(bx[bx.fallback].path)
-    negm = pd.read_parquet(root / "manifests/negatives.parquet")
+    negm = pd.read_parquet(root / NEG_EVAL_MANIFEST)
     amp = torch.autocast("cuda", dtype=torch.float16)
     for split in ("val", "test"):                                 # D-046 yardsticks: real scenes, Open Images plants
         sc = [it for it in scene_slice(root, splits[split], split) if it[0] not in fb_paths]
@@ -753,6 +1022,10 @@ def main() -> None:
     ap.add_argument("--scene", type=float, default=None, help="share of boxed samples that are real-scene photos (D-046)")
     ap.add_argument("--scene-zoom-fill", choices=["flat", "clutter"], default="flat", help="real-scene zoom-out canvas: "
                     "flat grey (D-046) or a real vegetation scene with the photo feathered in (D-051, ClutterZoomOut)")
+    ap.add_argument("--pn-nested-ignore", action="store_true", help="with --part-negatives: the whole-plant boxes "
+                    "drop_nested removes on those photos become ignore regions (D-051 variant V1)")
+    ap.add_argument("--pn-unflag", default="", help="with --part-negatives: comma-separated OWLv2 prompts not flagged as "
+                    "whole plants, e.g. 'a wildflower' (D-051 variant V2)")
     ap.add_argument("--no-scene-zoom-out", action="store_true", help="real-scene stream without RandomZoomOut (D-051 "
                     "ablation: zoom-out pastes the photo with hard edges on a flat fill, where only the small plants are targets)")
     ap.add_argument("--ignore-boxes", default="", help="boxes ignored by the SSD loss on train photos, e.g. "
@@ -763,6 +1036,20 @@ def main() -> None:
     ap.add_argument("--eval-genera", default="", help="with --eval-only: a labels.json; score only photos of its genera")
     ap.add_argument("--composite", type=float, default=0.0, help="share of boxed samples that are seam-free composites")
     ap.add_argument("--negatives", type=float, default=0.0, help="share of boxed samples that are plant-free frames")
+    ap.add_argument("--negatives-manifest", default=NEG_EVAL_MANIFEST, help="manifest of the training plant-free frames "
+                    "and vegetation scenes, both streams (e.g. manifests/negatives_v2.parquet); the val/test yardsticks "
+                    f"always read {NEG_EVAL_MANIFEST}")
+    ap.add_argument("--img-negatives", type=float, default=0.0, help="share of the whole-frame stream's samples that are "
+                    "plant-free frames (0 = off), made and scored as the boxed stream's: uniform target x --neg-image-weight, "
+                    "no teacher, no box loss")
+    ap.add_argument("--min-negative-share", type=float, default=0.0, help="abort before training when plant-free frames are "
+                    "below this share of the training images or of the samples per step (0 = no check; user rule "
+                    "2026-11-30: 0.10 for every live retrain)")
+    ap.add_argument("--images-hr", default="", help="manifest of high-resolution copies of the boxed photos (e.g. "
+                    "manifests/images_hr.parquet, data/download_hr.py; '' = off): the real-photo, real-scene, composite and "
+                    "whole-frame streams decode a photo's copy where its status is 'ok' (fractional boxes unchanged) and "
+                    "every other photo from its stored copy, so none is dropped; Open Images, plant-free frames, "
+                    "vegetation scenes and the val/test yardsticks keep their stored copies")
     ap.add_argument("--neg-floor", type=int, default=0, help="SSD loss: at least this many hard negatives per image")
     ap.add_argument("--inside-ignore", type=float, default=0.0, help="SSD loss: no negatives this much inside a GT box")
     ap.add_argument("--part-negatives", type=float, default=0.0, help="D-051 (0 = off): inside a whole-plant target "
@@ -802,6 +1089,23 @@ def main() -> None:
     for k in ("oi", "scene"):
         if getattr(args, k) is None:
             setattr(args, k, 0.0)
+    live = bool(args.composite or args.negatives or args.fallback_box_loss != "keep" or args.photo != "ssd")
+    if args.eval_only and args.images_hr:
+        ap.error("--images-hr is for the training streams; --eval-only scores the stored copies, as every yardstick does")
+    if not args.eval_only:
+        if args.img_negatives and not live:
+            ap.error("--img-negatives needs the live recipe (a --preset, --negatives or --composite): its uniform target")
+        if not 0.0 <= args.img_negatives < 1.0:
+            ap.error("--img-negatives is a share in [0, 1)")
+        if not 0.0 <= args.min_negative_share < 1.0:
+            ap.error("--min-negative-share is a share in [0, 1)")
+        if args.images_hr and not (data_root() / args.images_hr).is_file():
+            ap.error(f"--images-hr: no {data_root() / args.images_hr}")
+        short = share_shortfall({"images": None, "samples": sample_share(args.negatives, args.batch_box, args.img_negatives,
+                                 args.batch_img), "p_box": args.negatives, "batch_box": args.batch_box,
+                                 "batch_img": args.batch_img}, args.min_negative_share) if args.min_negative_share else ""
+        if short:                                                   # before any data is read
+            raise SystemExit(f"--min-negative-share {args.min_negative_share:g}: {short}; not training")
     torch.manual_seed(args.seed)
     # every eval set's last partial batch is a new shape; at torch's default of 8 recompiles the train step itself
     # (train-mode BN) fell back to eager and ran out of memory (D-046 smoke test with the scene and OI yardsticks)
@@ -816,7 +1120,8 @@ def main() -> None:
     init_genera = json.loads(init_labels.read_text())["genera"] if init_labels.exists() else None
     whole_all = {} if args.part_negatives > 0 and not args.eval_only else None      # {path: whole-plant flag per box}
     genera, family_of, families, splits = load_items(root, args.boxes, init["args"].get("fallback", "keep"), 0, args.seed,
-                                                     genera=init_genera if args.eval_only else None, whole=whole_all)
+                                                     genera=init_genera if args.eval_only else None, whole=whole_all,
+                                                     whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()))
     if args.eval_only and args.eval_genera:
         keep = set(json.loads((root / args.eval_genera).read_text())["genera"])
         splits = {k: [it for it in v if genera[it[2][0] - 1] in keep] for k, v in splits.items()}
@@ -861,8 +1166,18 @@ def main() -> None:
         top50 = np.argsort(-enc)[:50]
         print(f"encounter mix {args.encounter_mix}: top-50 most-met genera get {target[top50].sum():.3f} of samples "
               f"(balanced alone {bal[top50].sum():.3f}; their sighting share {enc[top50].sum():.2f})", flush=True)
+    if live:                     # training plant-free frames and vegetation scenes; negm: the val/test yardsticks' manifest
+        negs_tr, vegs_tr, negm = negative_frames(root, args.negatives_manifest)
+    hr = hr_rows = None          # --images-hr: {stored path: verified high-res copy} for the training streams
+    if args.images_hr:
+        hr, hr_rows, hr_info = hr_copies(root, args.images_hr)
+        print(hr_line(args.images_hr, hr_info), flush=True)
     ds_img = ImgSet(root, u.path.to_numpy(), u.g.to_numpy(), np.stack(u.tidx.to_numpy()), np.stack(u.tp.to_numpy()), size, args.low_light,
-                    args.photo, args.wb)
+                    args.photo, args.wb, hr=hr)
+    if args.img_negatives > 0:
+        ds_img = ImgNegatives(ds_img, negs_tr, args.img_negatives, args.photo)
+        print(f"whole-frame stream: plant-free frames {args.img_negatives:g} of samples ({len(negs_tr):,} frames, "
+              f"{args.negatives_manifest}), uniform target x {args.neg_image_weight}, no teacher, no box loss", flush=True)
     dl_img = DataLoader(ds_img, batch_size=args.batch_img, num_workers=args.workers_img, pin_memory=True, drop_last=True,
                         persistent_workers=True, prefetch_factor=4,
                         sampler=WeightedRandomSampler(torch.as_tensor(w), len(u), replacement=True,
@@ -870,7 +1185,6 @@ def main() -> None:
     train = splits["train"]
     nb = np.bincount([lab[0] for _, _, lab in train], minlength=len(genera) + 1)
     wb = np.array([nb[lab[0]] for _, _, lab in train], float) ** -args.sampler_power
-    live = bool(args.composite or args.negatives or args.fallback_box_loss != "keep" or args.photo != "ssd")
     if live:
         bx = pd.read_parquet(root / args.boxes, columns=["uuid", "genus", "fallback"]).merge(
             pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"]), on="uuid")
@@ -881,12 +1195,11 @@ def main() -> None:
             nonvasc = set(spx[spx.phylum.isin(["Bryophyta", "Marchantiophyta", "Anthocerotophyta"]) |
                               spx.family.isin(["Poaceae", "Cyperaceae", "Juncaceae"])].genus)   # mosses and mats keep the frame box
             off = set(bx[bx.fallback & ~bx.genus.isin(nonvasc)].path)
-        negm = pd.read_parquet(root / "manifests/negatives.parquet")
-        negs_tr = negm[(negm.kind == "plant_free") & (negm.split == "train")].path.to_numpy()
-        vegs_tr = negm[(negm.kind == "vegetation") & (negm.split == "train")].path.to_numpy()
         comp_items = [it for it in train if it[0] not in fb_paths]
         print(f"D-044 boxed stream: composites {args.composite}, plant-free {args.negatives} ({len(negs_tr):,} frames, "
-              f"{len(vegs_tr):,} vegetation backgrounds), fallback box loss off for {sum(it[0] in off for it in train):,} of "
+              f"{len(vegs_tr):,} vegetation backgrounds"
+              + ("" if args.negatives_manifest == NEG_EVAL_MANIFEST else f", {args.negatives_manifest}")
+              + f"), fallback box loss off for {sum(it[0] in off for it in train):,} of "
               f"{len(train):,} boxed photos, photometric {args.photo}, white balance {args.wb}", flush=True)
         oi_tr = oi_items(root, "train") if args.oi else []
         sflags = scene_flags(comp_items) if args.scene or args.part_negatives > 0 else None
@@ -913,9 +1226,17 @@ def main() -> None:
                   f"(non-scene) carry {nb_pn:,} whole-plant targets; inside those covering >= {PN_MIN_FRAME:.0%} of the "
                   f"view, anchors under {args.part_negatives} x the target's area can be mined as negatives"
                   + ("" if args.inside_ignore > 0 else " (no effect: --inside-ignore is 0)"), flush=True)
+            if args.pn_unflag:
+                print(f"D-051 variant V2: prompts not flagged as whole plants: {args.pn_unflag}", flush=True)
+            if args.pn_nested_ignore:
+                nested = nested_whole_boxes(root, args.boxes, init["args"].get("fallback", "keep"), set(pn))
+                for p_, b_ in nested.items():
+                    ign[p_] = np.concatenate([ign[p_], b_]) if p_ in ign else b_
+                print(f"D-051 variant V1: {sum(len(b_) for b_ in nested.values()):,} nested whole-plant boxes on "
+                      f"{len(nested):,} part-negative photos become ignore regions", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
-                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill)
+                            scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()
@@ -925,13 +1246,40 @@ def main() -> None:
         scene_val = [it for it in scene_slice(root, splits["val"], "val") if it[0] not in fb_paths] if d046 else []
         oi_val = oi_items(root, "val") if d046 else []
     else:
-        box_ds, box_collate = MosaicBoxSet(root, train, size, True, args.mosaic, args.low_light), collate
+        box_ds, box_collate = MosaicBoxSet(root, train, size, True, args.mosaic, args.low_light, hr=hr), collate
     dl_box = DataLoader(box_ds, batch_size=args.batch_box,
                         num_workers=args.workers_box, collate_fn=box_collate, pin_memory=True, drop_last=True,
                         persistent_workers=True, prefetch_factor=4,
                         sampler=WeightedRandomSampler(torch.as_tensor(wb), len(train), replacement=True,
                                                       generator=torch.Generator().manual_seed(args.seed + 1)))
     print(f"unboxed {len(u):,} photos ({u.genus.nunique()} genera), boxed {len(train):,}; {len(genera)} genera", flush=True)
+    # true negatives (user rule 2026-11-30): plant-free frames among the distinct images the streams read, and among the
+    # samples of a step; with --min-negative-share, stop here (before the model is built) when either is short
+    p_real = 1.0 - (args.negatives + args.composite + args.oi + args.scene) if live else 1.0
+    sources = {"boxed photos": [it[0] for it in train]} if p_real > 0 else {}
+    if live:
+        if args.composite:
+            sources["composite plants"] = [it[0] for it in comp_items]
+        if args.scene:
+            sources["real scenes"] = [it[0] for it in scene_tr]
+        if args.oi:
+            sources["Open Images plants"] = [o[0] for o in oi_tr]
+        if args.composite or (args.scene and args.scene_zoom_fill == "clutter" and not args.no_scene_zoom_out):
+            sources["vegetation scenes"] = vegs_tr
+    sources["whole-frame photos"] = u.path.to_numpy()
+    share = negative_share(sources, negs_tr if live and (args.negatives or args.img_negatives) else [], args.negatives,
+                           args.batch_box, args.img_negatives, args.batch_img)
+    if hr is not None:           # which streams read high-res copies; photos below the training size stay in
+        wh = pd.read_parquet(root / "manifests/images.parquet", columns=["path", "w", "h"])
+        stored_long = pd.Series(np.fmax(wh.w.to_numpy(float), wh.h.to_numpy(float)), index=pd.Index(wh.path))
+        del wh
+        print(hr_usage(hr_rows, {k: v for k, v in sources.items() if k in HR_STREAMS}, size, stored_long), flush=True)
+        del stored_long, hr_rows
+    del sources
+    print(share_line(share), flush=True)
+    short = share_shortfall(share, args.min_negative_share) if args.min_negative_share else ""
+    if short:
+        raise SystemExit(f"--min-negative-share {args.min_negative_share:g}: {short}; not training")
 
     model = build(len(genera), cfg["model"]["backbone"], size, pretrained=False, head="shared", image_aux=True,
                   image_head=args.image_head, min_ratio=args.min_ratio)
@@ -984,6 +1332,9 @@ def main() -> None:
     print(f"{total:,} steps ({steps_per_epoch:,}/epoch), batch {args.batch_box}+{args.batch_img}; regional val {len(val_reg):,}", flush=True)
 
     log = RunLog(f"detector_{args.name}")
+    log.log(0, "data", true_neg_images=share["images"], true_neg_samples=share["samples"], img_negatives=args.img_negatives,
+            hr_copies=0 if hr is None else len(hr))
+    neg_seen = [0, 0]                                   # plant-free samples drawn, all samples (both streams)
     model.train()
     best, best_step, step, t0, t_start = -1.0, -1, 0, time.time(), time.time()
     it_box = iter(dl_box)
@@ -1050,22 +1401,13 @@ def main() -> None:
                                             neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
                                             part_negatives=args.part_negatives)
             il = out["image_logits"].float()
-            if live:
-                # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area;
-                # plant-free frame: uniform, weighted --neg-image-weight); unboxed stream: its label as before
-                sidx, sw, uni, _ = (t.to(dev) for t in genus)
-                lpb = F.log_softmax(il[:nbx], -1)
-                per = -(sw * lpb.gather(1, sidx)).sum(1)
-                per = torch.where(uni, -args.neg_image_weight * lpb.mean(1), per)
-                has = uni | (sw.sum(1) > 0)
-                l_un = F.cross_entropy(il[nbx:], y.to(dev), reduction="sum")
-                l_hard = (per[has].sum() + l_un) / max(1, int(has.sum()) + len(y))
-            else:
-                hard = torch.cat([genus.to(dev) - 1, y.to(dev)])          # mosaics: genus 0 -> -1, ignored
-                l_hard = F.cross_entropy(il, hard, ignore_index=-1)
-            logp = F.log_softmax(il[nbx:], -1)
-            l_kd = -(tp.to(dev) * logp.gather(1, tidx.to(dev))).sum(1).mean()
-            l_img = (1 - args.kd) * l_hard + args.kd * l_kd
+            # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area; plant-free
+            # frame: uniform, weighted --neg-image-weight); unboxed stream: its label, or with --img-negatives the
+            # plant-free frames' uniform target; KD on the unboxed photos (whole_frame_loss)
+            l_hard, l_kd, l_img = whole_frame_loss(il, nbx, tuple(t.to(dev) for t in genus) if live else genus.to(dev), y.to(dev),
+                                                   tidx.to(dev), tp.to(dev), args.kd, args.neg_image_weight, live)
+            neg_seen[0] += (int(genus[2].sum()) if live else 0) + int((y == IMG_NEG_LABEL).sum())
+            neg_seen[1] += nbx + len(y)
             loss = l_box + l_cls + args.img_weight * l_img
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -1079,7 +1421,8 @@ def main() -> None:
                 print(f"ep {ep} step {step}/{total} box {l_box.item():.3f} cls {l_cls.item():.3f} hard {l_hard.item():.3f} "
                       f"kd {l_kd.item():.3f} lr {max(sched.get_last_lr()):.2e} "
                       f"{step * (args.batch_box + args.batch_img) / (time.time() - t0):.0f} img/s", flush=True)
-                log.log(step, "train", loss_box=l_box.item(), loss_cls=l_cls.item(), loss_hard=l_hard.item(), loss_kd=l_kd.item())
+                log.log(step, "train", loss_box=l_box.item(), loss_cls=l_cls.item(), loss_hard=l_hard.item(), loss_kd=l_kd.item(),
+                        neg_share_seen=neg_seen[0] / max(1, neg_seen[1]))
             if step % args.eval_every == 0:
                 torch.save(ckpt(evaluate_now()), out_dir / "last.pt")
             if step >= total:
@@ -1089,6 +1432,8 @@ def main() -> None:
             break
     row = evaluate_now() if step % args.eval_every else last_row[0]
     torch.save(ckpt(row), out_dir / "final.pt")          # the last step, whether or not it was selected
+    print(f"true negatives drawn: {neg_seen[0]:,} of {neg_seen[1]:,} samples ({neg_seen[0] / max(1, neg_seen[1]):.2%}; "
+          f"expected {share['samples']:.2%})", flush=True)
     if args.max_steps:
         print(f"smoke run: best selection metric ({args.select}) {best:.4f} at step {best_step}; no test", flush=True)
         log.close()
@@ -1120,7 +1465,11 @@ def main() -> None:
                 **{f"val_{k}": round(v, 4) for k, v in ck["val"].items()},
                 **{f"test_{k}": round(v, 4) for k, v in test.items() if k != "n"},
                 mosaic=args.mosaic, encounter_mix=args.encounter_mix, encounter_power=args.encounter_power, select=args.select, test_agnostic_ap50=round(det["agnostic_ap50"], 4), test_ap50=round(det["ap50"], 4),
-                preset=args.preset, size=size, oi=args.oi, scene=args.scene, min_ratio=args.min_ratio, boxes=args.boxes)
+                preset=args.preset, size=size, oi=args.oi, scene=args.scene, min_ratio=args.min_ratio, boxes=args.boxes,
+                negatives_manifest=args.negatives_manifest, img_negatives=args.img_negatives,
+                true_neg_images=round(share["images"], 4), true_neg_samples=round(share["samples"], 4),
+                neg_share_seen=round(neg_seen[0] / max(1, neg_seen[1]), 4), images_hr=args.images_hr,
+                hr_copies=0 if hr is None else len(hr))
     log.close()
 
 

@@ -850,6 +850,12 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - Each is compared against pn, and m1c against m1.
 - **Clutter zoom-out** (czo against zo, both 3,000 steps from d044; all real val photos, Y2t): AP50 +0.018, false rectangles −0.022, hits +23 (n.s.), 2–10% −13 (n.s.). On scenes, 2–10% is −4 [−8, −1]. On the composite controls czo loses whole-frame fallback recall at 0.25 (0.34 against 0.71). It is not a small-plant lever.
 
+- **Negatives v2 finished** (the user: "ensure true negatives account for at least 10% of the total dataset"):
+  - The OWLv2 plant screen covered 429,931 frames (11:59).
+  - The cut was fixed by eye (`ops/negv2/rule.json` `owl_cut` 0.15) on 20 random non-firing new frames per band of the best plant-prompt box score. Frames with real vegetation: 0.10–0.15 about 1–2 of 20; 0.15–0.20 about 4; 0.20–0.25 about 8; 0.30–0.40 about 10; ≥ 0.40 about 14 (lawns, palms, shrubs, potted plants). Background vegetation taught as "no plant" is what finding 4c warns about.
+  - `manifests/negatives_v2.parquet` rewritten: 302,190 plant-free train frames. That is 12.5% of the distinct training images by the trainer's count (366,119 and 14.8% before the screen), and 11.2–12.6% by `share_report`. 84,777 new train frames became `plant_suspect`.
+  - For the retrain: `--negatives-manifest manifests/negatives_v2.parquet --min-negative-share 0.10`, with `--img-negatives` set to the value the start-up check prints.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

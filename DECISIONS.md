@@ -853,6 +853,7 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - **Fixed:** `--mine-protect-px S` limits protection to GTs under S px (square root of area) and to anchors up to 16× the GT's area. The default is off, so m1–m4 are unchanged; there are tests.
   - **m2** (m1 + `--no-comp-negatives`) against m1: about neutral. Hits +10 (n.s.), 2–10% +9 [+1, +18], Open Images +62 [+39, +85].
   - m3 and m4 share m1's flaw. Their pairwise compares (trunk slices out against m2, ATSS against m3) still isolate their own change.
+  - **m3** (m2 + trunk slices as ignore regions, `boxes_v3t`) against m2, all real val photos (Y2t): hits +100 [+39, +161], AP50 +0.011, false rectangles +0.012, under 25% +15 (n.s.); Open Images +34 [+8, +61]. On scenes, 2–10% is −4 [−8, −1] of 56. Mildly positive: keep the trunk-free manifest for the retrain. Training-time scene AP50 stays at m1's lower level (0.447 against pn's 0.534).
   - **Queued** (`ops/scripts/ab_mining2_d053.sh`, after m4, about 45 minutes each):
     - m1a = pn + `--neg-floor-empty-only`;
     - m1b = pn + `--mine-protect 0.3 --mine-protect-px 64`;

@@ -77,6 +77,30 @@ def test_an_anchor_holding_half_a_tiny_plant_is_protected():
     assert not bool(_mined(anchors, targets, logits, mine_protect=0.4)[0][0, 1])
 
 
+def test_mine_protect_px_keeps_enclosing_anchors_minable():
+    """The m1 flaw: without mine_protect_px the whole-frame anchor around a large plant (IoU 0.45, holds all of it)
+    is never mined; with it only anchors around small plants, of their own scale, are protected."""
+    anchors = torch.tensor([[0.0, 0.0, 448.0, 448.0], [74.0, 74.0, 374.0, 374.0], [10.0, 10.0, 55.0, 55.0],
+                            [300.0, 300.0, 345.0, 345.0], [380.0, 10.0, 425.0, 55.0], [10.0, 380.0, 55.0, 425.0]])
+    big = {"boxes": torch.tensor([[74.0, 74.0, 374.0, 374.0]]), "labels": torch.tensor([1])}     # 300 px plant
+    logits = torch.zeros(1, len(anchors), C)
+    logits[0, :, 0] = 2.0
+    logits[0, 0, 0] = -3.0                                     # the whole-frame anchor looks most like a plant
+    assert not bool(_mined(anchors, [big], logits, mine_protect=0.3)[0][0, 0])                 # m1: protected
+    assert bool(_mined(anchors, [big], logits, mine_protect=0.3, mine_protect_px=64)[0][0, 0])  # fixed: minable
+    assert bool(_mined(anchors, [big], logits)[0][0, 0])                                        # as before D-053
+    tiny = {"boxes": torch.tensor([[300.0, 300.0, 330.0, 330.0]]), "labels": torch.tensor([1])}  # 30 px plant
+    hard = _mined(anchors, [tiny], logits, mine_protect=0.3, mine_protect_px=64)[0]
+    assert bool(hard[0, 0])                                    # whole frame (> 16 x its area) stays minable
+    assert not bool(_mined(anchors, [tiny], logits, mine_protect=0.3)[0][0, 0])   # m1 protected it (holds all of it)
+
+
+def test_small_plant_neighbour_stays_protected_with_mine_protect_px():
+    anchors, targets, logits = _small_plant_case()
+    hard, _ = _mined(anchors, targets, logits, inside_ignore=0.5, mine_protect=0.3, mine_protect_px=64)
+    assert not bool(hard[0, 1]) and not bool(hard[0, 0])
+
+
 def test_part_negatives_stay_minable_with_the_flag():
     anchors = torch.tensor([[100.0, 100.0, 160.0, 160.0], [20.0, 20.0, 430.0, 430.0], [0.0, 0.0, 30.0, 30.0]])
     targets = [{"boxes": torch.tensor([[20.0, 20.0, 430.0, 430.0]]), "labels": torch.tensor([1]),

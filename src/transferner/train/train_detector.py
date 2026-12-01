@@ -278,10 +278,14 @@ def atss_positives(gt: torch.Tensor, valid: torch.Tensor, anchors0: torch.Tensor
     return cand & inside & (iou >= (mean + std)[..., None])
 
 
+MINE_PROTECT_AREA = 16.0    # mine_protect_px: protected anchors are at most this x the small GT's area (D-053)
+
+
 def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thresh: float = 0.5,
                      neg_floor: int = 0, inside_ignore: float = 0.0, part_negatives: float = 0.0,
                      stats: dict | None = None, mine_protect: float = 0.0, neg_floor_empty: bool = False,
-                     assign: str = "iou", levels: torch.Tensor | None = None, atss_k: int = 9):
+                     assign: str = "iou", levels: torch.Tensor | None = None, atss_k: int = 9,
+                     mine_protect_px: float = 0.0):
     """torchvision's SSD matching + loss (SSDMatcher at 0.5, smooth-L1 on encoded boxes, softmax CE with
     3:1 hard-negative mining, both normalised by the foreground count) for one shared anchor set, vectorised
     over the batch. torchvision loops over images and launches ~700 small kernels per step of 64 (87 ms vs
@@ -313,6 +317,11 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      best anchor) and no anchor half inside it, so inside_ignore protects nothing around it: the
                      neighbours that see the same plant were its hardest negatives. Anchors part_negatives lets be
                      mined (a part-sized anchor inside a flagged whole plant) stay minable.
+      mine_protect_px  S > 0 limits mine_protect to small plants, its purpose: only GTs with sqrt(area) < S px, and only
+                     anchors with at most MINE_PROTECT_AREA x the GT's area. Without it (the D-053 m1-m4 arms) every
+                     anchor holding half of any GT is protected, the whole-frame anchor included, and IoU 0.3-0.5
+                     enclosing anchors of large plants too: m1 drew 2,132 more false 'fills the frame' brackets on val
+                     and lost small-plant hits (-37 under 25% of the frame).
       assign         "iou" (SSD: IoU >= iou_thresh, plus each GT's best anchor) or "atss" (atss_positives, with the
                      anchors' feature levels in `levels`; each GT still keeps its best anchor)
       neg_floor_empty  neg_floor applies only to images without a positive (plant-free frames); an image with
@@ -400,6 +409,9 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         g_area = ((gt[..., 2] - gt[..., 0]) * (gt[..., 3] - gt[..., 1])).clamp(min=1e-6)
         prot = (iou >= mine_protect) | (ix * iy / g_area[..., None] >= 0.5)                # (B, G, A); padding: iou -1, area 0
         prot = prot & valid[..., None]
+        if mine_protect_px > 0:                                                            # only small GTs, own scale
+            an_area = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
+            prot = prot & (g_area.sqrt() < mine_protect_px)[..., None] & (an_area <= MINE_PROTECT_AREA * g_area[..., None])
         if part_negatives > 0 and inside_ignore > 0 and wh is not None and wh.any():
             prot = prot & ~part
         blocked = blocked | prot.any(1)

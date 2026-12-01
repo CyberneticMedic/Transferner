@@ -1061,6 +1061,9 @@ def main() -> None:
                     "anchor smaller than this x the target's area may be mined as a negative despite --inside-ignore")
     ap.add_argument("--mine-protect", type=float, default=0.0, help="D-053 (0 = off): SSD loss: an anchor with IoU >= this "
                     "against a GT, or holding >= half of a GT, is never a hard negative (small plants' neighbouring anchors)")
+    ap.add_argument("--mine-protect-px", type=float, default=0.0, help="D-053 (0 = off, the m1-m4 arms): --mine-protect "
+                    "only around GTs smaller than this (sqrt of area, px), and only anchors up to 16 x the GT's area; "
+                    "without it the whole-frame anchor and large plants' enclosing anchors are protected too")
     ap.add_argument("--neg-floor-empty-only", action="store_true", help="D-053: --neg-floor only on images without a "
                     "positive (plant-free frames); images with plants mine 3 x their positives")
     ap.add_argument("--assign", choices=["iou", "atss"], default="iou", help="D-053: SSD anchor assignment: IoU >= 0.5 "
@@ -1248,7 +1251,8 @@ def main() -> None:
                 print(f"D-051 variant V1: {sum(len(b_) for b_ in nested.values()):,} nested whole-plant boxes on "
                       f"{len(nested):,} part-negative photos become ignore regions", flush=True)
         if args.mine_protect > 0 or args.neg_floor_empty_only or args.no_comp_negatives:
-            print(f"D-053 mining: protect IoU >= {args.mine_protect} or half a GT (0 = off); negative floor "
+            print(f"D-053 mining: protect IoU >= {args.mine_protect} or half a GT (0 = off)"
+                  f"{f', GTs under {args.mine_protect_px:g} px only' if args.mine_protect_px else ''}; negative floor "
                   f"{args.neg_floor} on {'plant-free images only' if args.neg_floor_empty_only else 'every image'}; "
                   f"composite negatives {'off' if args.no_comp_negatives else 'on'}", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
@@ -1421,7 +1425,8 @@ def main() -> None:
             l_box, l_cls = ssd_loss_batched(model, {k: out[k][:nbx] for k in ("cls_logits", "bbox_regression")}, anchors0, targets,
                                             neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
                                             part_negatives=args.part_negatives, mine_protect=args.mine_protect,
-                                            neg_floor_empty=args.neg_floor_empty_only, assign=args.assign, levels=levels0)
+                                            neg_floor_empty=args.neg_floor_empty_only, assign=args.assign, levels=levels0,
+                                            mine_protect_px=args.mine_protect_px)
             il = out["image_logits"].float()
             # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area; plant-free
             # frame: uniform, weighted --neg-image-weight); unboxed stream: its label, or with --img-negatives the

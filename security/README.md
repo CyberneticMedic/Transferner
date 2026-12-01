@@ -34,6 +34,14 @@ Not reviewed (out of reach from this checkout): `~/.claude/CLAUDE.md` and the ag
 permission configuration, the training box's host posture, the `local.properties` contents, and
 the deploy key's scope.
 
+Verified by running, not only by reading:
+
+- **S-04** reproduced end to end on an API 36 AOSP emulator with app 0.7.3 — see
+  "Verified on device" in `FINDINGS.md#s-04`. Depths corrected from that run.
+- **S-02** not yet exercised: the test install had no prior bundle, so `0.3` was a first install
+  rather than a downgrade. Needs a higher version installed first.
+- Every other finding is still read-from-code only.
+
 ## Ground rules this workstream follows
 
 1. No change to a shipped warning path without the monotone gate (D-051 (e)) re-run against the

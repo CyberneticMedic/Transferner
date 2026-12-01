@@ -133,8 +133,10 @@ step that turns a one-time network position into a persistent hold on the update
 and arbitrary delete (line 231) there, and wiping every installed bundle version as a side effect.
 It does not escape above `filesDir`, because the line 235 cleanup lists `root`, not `dir`.
 
-See `FINDINGS.md#s-04` for the full depth table. Both are reasoned from the code and should be
-confirmed on a device.
+**Confirmed on a device, 2026-11-30** (API 36 AOSP emulator, app 0.7.3): all three depths were
+written, including `shared_prefs/`, and the bundle was committed and recorded in `current.txt`
+before the app raised any objection. The first complaint came from `load()`, after every write had
+landed. See `FINDINGS.md#s-04` for the observed filesystem state and the depth table.
 
 ### P3 — Signing key compromise → persistent app control (A2, high)
 

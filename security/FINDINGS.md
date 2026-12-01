@@ -252,8 +252,37 @@ walks `<filesDir>/bundle`. What it actually does is make `dir` equal `<filesDir>
 arbitrary write there *and* arbitrary delete via line 231 — and, as a side effect, deletes every
 installed bundle version, since no child's name equals `..`.
 
-These depths are reasoned from the code. Confirm them on a device before citing them: see
-`tools/manifest_abuse_test.py serve`.
+### Verified on device, 2026-11-30
+
+Android 16 (API 36), AOSP x86_64 emulator, Pixel 9 Pro profile, app 0.7.3 debug build, with
+`tools/manifest_abuse_test.py serve` on the host and the app pointed at `http://10.0.2.2:8799/`.
+All three declared paths were written:
+
+```
+files/
+  S04_PROOF_files_dir.json                two levels   -> <filesDir>/
+  bundle/
+    S04_PROOF_bundle_root.json            one level    -> <filesDir>/bundle/
+    0.3/   catalog.json  detector.json  head.json  manifest.json  species.json
+    current.txt
+shared_prefs/
+  S04_PROOF.xml       61 bytes  23:11     three levels -> /data/data/<pkg>/shared_prefs/
+  transferner.xml    427 bytes  23:11
+```
+
+`run-as ... cat shared_prefs/S04_PROOF.xml` returned the attacker-authored payload verbatim. The
+depth table above is observed, not inferred.
+
+**The write is not where it ends: `current.txt` was written too.** The download ran to completion —
+fetch loop, commit, `current.txt` — and registered bundle `0.3` as the installed bundle. Only
+afterwards did `load()` fail on the placeholder `catalog.json` and surface "bundle incomplete after
+download". **There is no point in the sequence at which a hostile manifest is rejected.** The app's
+first objection arrives after every file, including the one in `shared_prefs/`, is already on disk,
+and after the bundle has been recorded as installed. Any validation added at load time is therefore
+too late by construction; the check has to happen before `fetchFile` runs.
+
+The harness writes `S04_PROOF.xml` rather than `transferner.xml` so that it does not clobber real
+app state. A hostile manifest names `transferner.xml`, and the mechanism is identical.
 
 Not reachable through Android's own `filesDir` sandbox into other apps, and `FileProvider` paths
 (`file_paths.xml`) are narrow, so the blast radius is this app's data.

@@ -823,6 +823,33 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - So most of the size series' Open Images gain lands on photos the phone hides. The app-rule AP50 row ignores the gate in both sets (yardstick flaw 8).
   - hr720 (batch 12+36 after an out-of-memory, 8,000 steps) against ctl on stored val, all real photos (Y2t): hits +325 [+211, +432], AP50 −0.035, false rectangles +0.14 per photo, hits under 10% −12 (n.s.). hr576 gave hits +570 and AP50 +0.04, so 720 px is worse than 576 px.
 
+### Results that landed 2026-12-01 morning and afternoon
+- **Input size, against the matched control** (hr448 = the high-res recipe at 448; each arm on high-res val, all real photos, Y2t):
+
+  | Arm | Hits | AP50 | False rectangles per photo | Hits <25% | Hits 2–10% | Hits <2% |
+  |---|---|---|---|---|---|---|
+  | hr576 | +347 [+240, +445] | −0.009 | 0.278 → 0.464 | +50 [+22, +82] | +20 [+4, +38] | +4 (n.s.) |
+  | hr640 | +359 [+238, +463] | −0.044 | → 0.470 | +55 [+24, +89] | +26 [+8, +43] | +6 [+2, +11] |
+  | hr720 | −13 (n.s.) | −0.101 | → 0.504 | +48 [+17, +77] | +17 [+0, +34] | +2 (n.s.) |
+
+  - A larger input finds about 5% more plants under 25% of the frame. But it draws 67–80% more false rectangles at the same slider, and AP50 is flat or worse. Under the app's gate the Open Images gain is +10 to +30 hits (above).
+  - It costs 1.65× (576) to 2.6× (720) the compute, and the app's analysis frame would have to grow.
+  - hr448 against ctl (the recipe alone, stored val): hits +185, AP50 +0.044, false rectangles −0.035; 2–10% −18 [−34, −3].
+  - **Conclusion: input size is not the lever. Keep 448.** 576 is the only candidate, and only with a slider retuned for its false rectangles.
+- **Mining A/B, first arms** (`ops/scripts/ab_mining_d053.sh`; all real val photos, Y2t):
+  - **m1** (pn + `--mine-protect 0.3 --neg-floor-empty-only`) against pn: whole-plant hits +2,053 [+1,957, +2,144], AP50 +0.069, false rectangles +0.025 per photo. But hits under 25% are −37 [−60, −13] and 2–10% −29 [−41, −17].
+    - False "fills the frame" brackets rise from 1,973 to 4,105. Training-time scene AP50 is 0.534 → 0.459. The gain is mostly whole-frame boxes on close-ups.
+    - **Cause: a flaw in `--mine-protect` as built tonight.** It protects every anchor holding half of any GT, which includes the whole-frame anchor, and every anchor at IoU ≥ 0.3, which includes the enclosing anchors of large plants. Standard mining taught those as background. Protection was meant only for small plants' neighbours (finding 4a).
+    - **Fixed:** `--mine-protect-px S` limits protection to GTs under S px (square root of area) and to anchors up to 16× the GT's area. The default is off, so m1–m4 are unchanged; there are tests.
+  - **m2** (m1 + `--no-comp-negatives`) against m1: about neutral. Hits +10 (n.s.), 2–10% +9 [+1, +18], Open Images +62 [+39, +85].
+  - m3 and m4 share m1's flaw. Their pairwise compares (trunk slices out against m2, ATSS against m3) still isolate their own change.
+  - **Queued** (`ops/scripts/ab_mining2_d053.sh`, after m4, about 45 minutes each):
+    - m1a = pn + `--neg-floor-empty-only`;
+    - m1b = pn + `--mine-protect 0.3 --mine-protect-px 64`;
+    - m1c = both.
+    - Each is compared against pn, and m1c against m1.
+- **Clutter zoom-out** (czo against zo, both 3,000 steps from d044; all real val photos, Y2t): AP50 +0.018, false rectangles −0.022, hits +23 (n.s.), 2–10% −13 (n.s.). On scenes, 2–10% is −4 [−8, −1]. On the composite controls czo loses whole-frame fallback recall at 0.25 (0.34 against 0.71). It is not a small-plant lever.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

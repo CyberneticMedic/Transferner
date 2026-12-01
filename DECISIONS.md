@@ -704,6 +704,12 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     | presence probe OR top box ≥ 0.8 | 2.63% | 0.56 | 0.70 | 0.72 | 0.69 | 0.95 | 0.99 | 0.98 |
 
     - Lowering today's threshold alone is nearly as good as the OR rule, keeps iNat close-ups better, and needs no app code: `presence_boxes` is a bundle tuning value. The OR rule reaches more 2–25% plants.
+  - **The user's own walks show it** (`field_logs/moto-g-power-2025-f76688`, walk mode on 2026-11-25, bundle 0.8 = d046 INT8). The phone saved one frame per second plus a log line per frame (presence, top genera, best objectness, boxes).
+    - Two short walks are indoor tests: the "missed" marker frame shows no plant. The two outdoor walks are a sidewalk at dusk with fig plants, weeds and leaf litter, often blurred by walking.
+    - On the 163 matched outdoor frames, float d046 has a box at or above the 0.25 slider on 73. Today's gate hides 33 of them (45%), including fig plants boxed at 0.70–0.91 with presence 0.26–0.34. The genus is uncertain (dusk, blur), not the plant.
+    - Of those 73 frames, today's gate shows a box on 55%, `presence_boxes` 0.3 on 68%, 0.3 OR top box ≥ 0.8 on 70%, and 0.161 on 78%.
+    - Phone against float on the same saved frames: gate pass rate 24% against 24% and 31% against 33%, so there is no gross preprocessing or rotation fault visible in the saved frames. A YUV range error would be baked into the saved JPEG too, so this check cannot see one. The phone's median best objectness is 0.160 against float's 0.213, which fits the INT8 objectness shift (5b).
+    - The uniform genus output on 30% of logged frames (Abdra, Abelia, Abelmoschus at 0.001 each, the alphabetical first) is the model's own "no plant" answer. Plant-free frames are trained toward a flat distribution, and float gives the same on those frames (top-5 mass 0.005). It is not the INT8 logit clamp: the frames' top logits are −2 to −9, far above −38.1.
     - The logsumexp and the max of the genus logits are useless as gates: plant-free frames score higher on them than plant photos do (at 0.91%, they pass 0.4% of Open Images photos).
     - **Presence probe:** a logistic regression on the whole-frame head's 1,280-d hidden layer, fit on train photos (4,000 plant-free, 2,500 iNat, 2,500 Open Images), scored on val. That layer is what a dedicated presence logit would read: one more output row of the head's last 1×1 conv. At equal cost it shows boxes on 66% of Open Images photos against 49–52% for the best tuning, and 54% of those with plants under 2% against 22%. Trained with the network rather than probed afterwards, it can only do better. It needs a training target (any plant against plant-free), an export output and app code, so it belongs in the full retrain.
 - **2. About 30% of val's "small whole plants" are tree-trunk slices.**
@@ -812,9 +818,10 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **Input size so far:** hr640 against ctl on stored val gives Y2a hits +573 and OI +119, but false rectangles +0.14 per photo (+50%). Hits under 10% are +6 (n.s.). hr448 (the matched control) separates size from recipe.
 - **Open Images under the app's gate** (`--oi-presence-a/-b`, CPU presence passes at each arm's own size; scratch tables, not committed). The gate hides about 1,250 of the 1,906 photos for every arm:
   - hr576 against ctl: hits +125 ungated, but only +30 [+6, +55] gated (516 → 546). False rectangles per gated photo 0.079 → 0.154.
+  - hr640: +119 ungated, +22 [−5, +48] gated. hr720: +133 ungated, +10 [−16, +36] gated. Every size about doubles the false rectangles per gated photo (0.079 → 0.15–0.16).
   - pn against ctl: hits −14 ungated, +5 [−8, +18] gated; false rectangles 0.079 → 0.057.
   - So most of the size series' Open Images gain lands on photos the phone hides. The app-rule AP50 row ignores the gate in both sets (yardstick flaw 8).
-  - hr720 finished: scene AP50 0.529 and OI AP50 0.275 at step 8,000, against 0.548 and 0.289 for hr576 (training-time val).
+  - hr720 (batch 12+36 after an out-of-memory, 8,000 steps) against ctl on stored val, all real photos (Y2t): hits +325 [+211, +432], AP50 −0.035, false rectangles +0.14 per photo, hits under 10% −12 (n.s.). hr576 gave hits +570 and AP50 +0.04, so 720 px is worse than 576 px.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

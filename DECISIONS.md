@@ -704,12 +704,22 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     | presence probe OR top box ≥ 0.8 | 2.63% | 0.56 | 0.70 | 0.72 | 0.69 | 0.95 | 0.99 | 0.98 |
 
     - Lowering today's threshold alone is nearly as good as the OR rule, keeps iNat close-ups better, and needs no app code: `presence_boxes` is a bundle tuning value. The OR rule reaches more 2–25% plants.
-  - **The user's own walks show it** (`field_logs/moto-g-power-2025-f76688`, walk mode on 2026-11-25, bundle 0.8 = d046 INT8). The phone saved one frame per second plus a log line per frame (presence, top genera, best objectness, boxes).
-    - Two short walks are indoor tests: the "missed" marker frame shows no plant. The two outdoor walks are a sidewalk at dusk with fig plants, weeds and leaf litter, often blurred by walking.
-    - On the 163 matched outdoor frames, float d046 has a box at or above the 0.25 slider on 73. Today's gate hides 33 of them (45%), including fig plants boxed at 0.70–0.91 with presence 0.26–0.34. The genus is uncertain (dusk, blur), not the plant.
-    - Of those 73 frames, today's gate shows a box on 55%, `presence_boxes` 0.3 on 68%, 0.3 OR top box ≥ 0.8 on 70%, and 0.161 on 78%.
-    - Phone against float on the same saved frames: gate pass rate 24% against 24% and 31% against 33%, so there is no gross preprocessing or rotation fault visible in the saved frames. A YUV range error would be baked into the saved JPEG too, so this check cannot see one. The phone's median best objectness is 0.160 against float's 0.213, which fits the INT8 objectness shift (5b).
-    - The uniform genus output on 30% of logged frames (Abdra, Abelia, Abelmoschus at 0.001 each, the alphabetical first) is the model's own "no plant" answer. Plant-free frames are trained toward a flat distribution, and float gives the same on those frames (top-5 mass 0.005). It is not the INT8 logit clamp: the frames' top logits are −2 to −9, far above −38.1.
+  - **The user's own walks** (`field_logs/moto-g-power-2025-f76688`, walk mode on 2026-11-25, bundle 0.8 = d046 INT8). The phone saved one frame per second plus a log line per frame (presence, top genera, best objectness, boxes).
+    - **Correction (user, 2026-12-01): "that data is partly incorrect due to user error ... it's partly indoor/residence non-plant data."** The first version of this bullet counted every frame of the two longer walks.
+    - All 166 matched frames were then labelled by eye (`walk_check_labelled.csv` in the session scratchpad, not kept): 77 with a plant clearly in view (a sidewalk at dusk with fig plants, fennel, weeds; often motion-blurred), 10 marginal (plants only at the edge), and 79 without a plant (60 indoors, the rest porch, door and appliance shots).
+    - Plant frames: float d046 has a box at or above the 0.25 slider on 64 of 77. Today's gate shows it on 40 of those 64 and hides 24 (38%), including fig plants boxed at 0.70–0.91 with presence 0.26–0.34. The genus is uncertain (dusk, blur), not the plant.
+
+      | Gate | Plant frames showing a box (of 64 with one) | No-plant frames showing a box (of 79) |
+      |---|---|---|
+      | today (top-5 ≥ 0.523) | 40 | 0 |
+      | top-5 ≥ 0.4 OR top box ≥ 0.8 | 46 | 0 |
+      | top-5 ≥ 0.3 | 50 | 0 |
+      | top-5 ≥ 0.3 OR top box ≥ 0.8 | 51 | 0 |
+      | top-5 ≥ 0.161 | 57 | 0 |
+
+    - The no-plant frames are a small field check of the cost. Before any gate, 8 of 79 have a box at or above 0.25, mostly on the couch and floor. Every setting above, the loosest included, still hides all 8: their top-5 mass is 0.00–0.01.
+    - Phone against float on the same saved frames: the saved JPEG and the nearest log line can be up to 0.6 s apart while the camera swings, so per-frame agreement is loose. Over the plant frames, the phone's median best objectness is 0.31 against float's 0.40, which fits the INT8 objectness shift (5b). A YUV range error would be baked into the saved JPEG too, so this check cannot see one.
+    - The uniform genus output on 30% of logged frames (Abdra, Abelia, Abelmoschus at 0.001 each, the alphabetical first) comes mostly from the indoor frames. It is the model's own "no plant" answer. Plant-free frames are trained toward a flat distribution, and float gives the same on those frames (top-5 mass 0.005). It is not the INT8 logit clamp: the frames' top logits are −2 to −9, far above −38.1.
     - The logsumexp and the max of the genus logits are useless as gates: plant-free frames score higher on them than plant photos do (at 0.91%, they pass 0.4% of Open Images photos).
     - **Presence probe:** a logistic regression on the whole-frame head's 1,280-d hidden layer, fit on train photos (4,000 plant-free, 2,500 iNat, 2,500 Open Images), scored on val. That layer is what a dedicated presence logit would read: one more output row of the head's last 1×1 conv. At equal cost it shows boxes on 66% of Open Images photos against 49–52% for the best tuning, and 54% of those with plants under 2% against 22%. Trained with the network rather than probed afterwards, it can only do better. It needs a training target (any plant against plant-free), an export output and app code, so it belongs in the full retrain.
 - **2. About 30% of val's "small whole plants" are tree-trunk slices.**

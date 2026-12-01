@@ -475,6 +475,14 @@ def collate_live(batch):
             (list(ign), list(neg_ok), list(whole)))
 
 
+def presence_targets(boxed_free, nbx: int, y: torch.Tensor) -> torch.Tensor:
+    """D-053 --presence-head: per sample of a step (the nbx boxed samples first, then the whole-frame stream), 1.0
+    when a plant is in the frame and 0.0 for a plant-free frame. boxed_free: the boxed stream's plant-free flags
+    (genus[2] of the live recipe; photos, composites, Open Images and scenes all show plants), None = none."""
+    b = torch.ones(nbx) if boxed_free is None else 1.0 - boxed_free.float().cpu()
+    return torch.cat([b, (y.cpu() != IMG_NEG_LABEL).float()])
+
+
 def whole_frame_loss(il, nbx: int, genus, y, tidx, tp, kd: float, neg_image_weight: float, live: bool):
     """One step's whole-frame loss -> (l_hard, l_kd, l_img); every tensor on the logits' device. il: the batch's image
     logits, the nbx boxed samples first. Live recipe: genus is the boxed stream's soft target (idx, weight, uniform,
@@ -1057,6 +1065,9 @@ def main() -> None:
                          "boxes selected on the mean of composite, scene and Open Images AP50")
     # default None, not 0: --preset d046 fills these only when they are not given, so "--scene 0" turns scenes off (D-051)
     ap.add_argument("--oi", type=float, default=None, help="share of boxed samples that are Open Images plant photos (D-046)")
+    ap.add_argument("--presence-head", type=float, default=0.0, help="D-053 (0 = off): weight of a plant-presence "
+                    "logit's loss (BCE: 1 for every plant sample of both streams, 0 for plant-free frames); the logit is "
+                    "one more 1x1 conv on the whole-frame head's hidden layer (output 'presence_logit')")
     ap.add_argument("--candid", action="store_true", help="D-053: add the candid photos' train targets "
                     "(manifests/boxes_candid.parquet, data/candid_boxes.py scenes) to the boxed real-photo stream, with "
                     "their ignore boxes; the scene-like ones reach the real-scene stream through scene_flags")
@@ -1353,7 +1364,8 @@ def main() -> None:
         raise SystemExit(f"--min-negative-share {args.min_negative_share:g}: {short}; not training")
 
     model = build(len(genera), cfg["model"]["backbone"], size, pretrained=False, head="shared", image_aux=True,
-                  image_head=args.image_head, min_ratio=args.min_ratio)
+                  image_head=args.image_head, min_ratio=args.min_ratio,
+                  presence=args.presence_head > 0 or init["args"].get("presence_head", 0) > 0)
     state = init["model"]
     if init_genera is not None and init_genera != genera:
         fam = pd.read_parquet(root / "manifests/species.parquet", columns=["genus", "family"]).drop_duplicates("genus")
@@ -1485,6 +1497,11 @@ def main() -> None:
             neg_seen[0] += (int(genus[2].sum()) if live else 0) + int((y == IMG_NEG_LABEL).sum())
             neg_seen[1] += nbx + len(y)
             loss = l_box + l_cls + args.img_weight * l_img
+            l_pres = None
+            if args.presence_head > 0:
+                l_pres = F.binary_cross_entropy_with_logits(out["presence_logit"].float(),
+                                                            presence_targets(genus[2] if live else None, nbx, y).to(dev))
+                loss = loss + args.presence_head * l_pres
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -1495,7 +1512,7 @@ def main() -> None:
             step += 1
             if step % 200 == 0:
                 print(f"ep {ep} step {step}/{total} box {l_box.item():.3f} cls {l_cls.item():.3f} hard {l_hard.item():.3f} "
-                      f"kd {l_kd.item():.3f} lr {max(sched.get_last_lr()):.2e} "
+                      f"kd {l_kd.item():.3f}{'' if l_pres is None else f' pres {l_pres.item():.3f}'} lr {max(sched.get_last_lr()):.2e} "
                       f"{step * (args.batch_box + args.batch_img) / (time.time() - t0):.0f} img/s", flush=True)
                 log.log(step, "train", loss_box=l_box.item(), loss_cls=l_cls.item(), loss_hard=l_hard.item(), loss_kd=l_kd.item(),
                         neg_share_seen=neg_seen[0] / max(1, neg_seen[1]))

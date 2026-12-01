@@ -96,7 +96,7 @@ class SharedGenusHead(nn.Module):
     by the 3:1 negatives."""
 
     def __init__(self, in_channels: list[int], num_anchors: list[int], n_genera: int, norm, embed: int = 256,
-                 image_aux: bool = False, image_head: int = 0):
+                 image_aux: bool = False, image_head: int = 0, presence: bool = False):
         super().__init__()
         from torchvision.models.detection.ssdlite import SSDLiteRegressionHead
         from torchvision.ops.misc import Conv2dNormActivation
@@ -120,6 +120,13 @@ class SharedGenusHead(nn.Module):
         self.image_cls = nn.Sequential(
             nn.AdaptiveAvgPool2d(1), nn.Conv2d(in_channels[1], image_head, 1, bias=False), nn.BatchNorm2d(image_head),
             nn.ReLU(inplace=True), nn.Dropout(0.2), nn.Conv2d(image_head, n_genera, 1)) if image_head else None
+        # D-053 plant-presence logit (train_live_head --presence-head): one more 1x1 conv on the whole-frame head's
+        # hidden layer (after its ReLU, before the dropout), trained "any plant" against plant-free frames, so the
+        # app's gate need not read how sure the genus is
+        self.presence = nn.Conv2d(image_head, 1, 1) if presence and image_head else None
+        if self.presence is not None:
+            nn.init.normal_(self.presence.weight, std=0.01)
+            nn.init.zeros_(self.presence.bias)
         _normal_init(self.bg)
         _normal_init(self.embed)
         nn.init.normal_(self.genus.weight, std=0.01)
@@ -137,7 +144,11 @@ class SharedGenusHead(nn.Module):
             g = g.permute(0, 2, 3, 1).reshape(B, H * W, 1, G).expand(B, H * W, a, G)
             logits.append(torch.cat([b, g], -1).reshape(B, H * W * a, G + 1))
         out = {"bbox_regression": self.regression_head(feats), "cls_logits": torch.cat(logits, 1)}
-        if self.image_embed is not None or self.image_cls is not None:
+        if self.presence is not None:
+            hid = self.image_cls[:4](feats[1])                                # pool, 1x1, BN, ReLU
+            out["image_logits"] = self.image_cls[4:](hid).flatten(1)          # dropout, classifier: image_logits()
+            out["presence_logit"] = self.presence(hid).flatten()
+        elif self.image_embed is not None or self.image_cls is not None:
             out["image_logits"] = self.image_logits(feats)
         return out
 
@@ -149,7 +160,7 @@ class SharedGenusHead(nn.Module):
 
 
 def build(n_genera: int, backbone: str, size: int, pretrained: bool = True, head: str = "ssdlite",
-          image_aux: bool = False, image_head: int = 0, min_ratio: float = 0.2) -> SSD:
+          image_aux: bool = False, image_head: int = 0, min_ratio: float = 0.2, presence: bool = False) -> SSD:
     """min_ratio: the smallest anchor scale (share of the frame side). 0.2 = 90 px at 448, which no box under 2% of
     the frame reaches at IoU 0.5 (D-046 mining); the app decodes against the anchors in the sidecar."""
     norm = partial(nn.BatchNorm2d, eps=0.001, momentum=0.03)
@@ -157,7 +168,7 @@ def build(n_genera: int, backbone: str, size: int, pretrained: bool = True, head
     anchors = DefaultBoxGenerator([[2, 3] for _ in range(6)], min_ratio=min_ratio, max_ratio=0.95)
     if head == "shared":
         h = SharedGenusHead(body.out_channels, anchors.num_anchors_per_location(), n_genera, norm, image_aux=image_aux,
-                            image_head=image_head)
+                            image_head=image_head, presence=presence)
     else:
         h = SSDLiteHead(body.out_channels, anchors.num_anchors_per_location(), n_genera + 1, norm)
     return SSD(body, anchors, (size, size), n_genera + 1, image_mean=list(body.mean), image_std=list(body.std),

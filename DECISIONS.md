@@ -732,6 +732,8 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - `--mine-protect T`: anchors with IoU ≥ T against a GT, or holding at least half of a GT, are never mined. Part-negative anchors stay minable.
   - `--neg-floor-empty-only`: the floor applies only to images without positives.
   - `--no-comp-negatives`: no hard negatives on composites.
+  - `--assign atss`: ATSS assignment. Per GT, the 9 anchors per level nearest its centre are candidates; a candidate with IoU ≥ the candidates' mean + std and its centre inside the GT is positive, and each GT keeps its best anchor.
+    - Anchors at 448: a 24 px plant gets 5 positives (IoU 0.5 gives none, only the forced one). 60–70 px plants get 7–8 (4–5 at IoU 0.5). A 300 px plant gets 11 (16 at IoU 0.5); the whole frame gets 6 (6).
 - `box_rules compare` gains rows (the existing rows are unchanged):
   - Y2t: Y2a with trunk slices ambiguous too.
   - Hit strata under 2% and at 2–10%.
@@ -742,6 +744,7 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - m1 = pn + `--mine-protect 0.3 --neg-floor-empty-only`;
   - m2 = m1 + `--no-comp-negatives`;
   - m3 = m2 + the trunk slices as ignore regions.
+  - m4 = m3 + `--assign atss` (`ops/scripts/ab_atss_d053.sh`, after m3), compared with m3.
 - **Input size so far:** hr640 against ctl on stored val gives Y2a hits +573 and OI +119, but false rectangles +0.14 per photo (+50%). Hits under 10% are +6 (n.s.). hr448 (the matched control) separates size from recipe.
 
 ### Proposed next, not done (need a decision or the A/B)

@@ -73,6 +73,7 @@ from ..utils.config import data_root, load
 from ..utils.csvlog import RunLog
 from .train_detector import (BoxSet, Net, anchors_for, app_boxes, build, collate, detect, evaluate, field_degrade,
                              forward_raw, load_items, nested_whole_boxes, photometric, python_headers_for_triton, ssd_loss_batched,
+                             anchor_levels,
                              use_shift_add_depthwise, white_balance)
 
 
@@ -1062,6 +1063,9 @@ def main() -> None:
                     "against a GT, or holding >= half of a GT, is never a hard negative (small plants' neighbouring anchors)")
     ap.add_argument("--neg-floor-empty-only", action="store_true", help="D-053: --neg-floor only on images without a "
                     "positive (plant-free frames); images with plants mine 3 x their positives")
+    ap.add_argument("--assign", choices=["iou", "atss"], default="iou", help="D-053: SSD anchor assignment: IoU >= 0.5 "
+                    "(today) or ATSS (adaptive per-GT IoU threshold over the 9 nearest anchors per level; small plants get "
+                    "more than their one forced anchor)")
     ap.add_argument("--no-comp-negatives", action="store_true", help="D-053: composites mine no hard negatives (the "
                     "trees and shrubs of their vegetation canvases are not taught as background)")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
@@ -1339,6 +1343,9 @@ def main() -> None:
     scaler = torch.amp.GradScaler()
     amp = torch.autocast("cuda", dtype=torch.float16)
     anchors0 = anchors_for(model, size, dev)
+    levels0 = anchor_levels(model, size, dev) if args.assign == "atss" else None
+    if args.assign == "atss":
+        print("D-053 ATSS assignment: per GT, the 9 anchors per level nearest its centre are candidates", flush=True)
     im = pd.read_parquet(root / "manifests/images.parquet", columns=["path", "source"]).set_index("path").source
     regional = lambda items: [x for x in items if im.get(x[0]) == "gbif_regional"]
     val_reg = regional(splits["val"])
@@ -1414,7 +1421,7 @@ def main() -> None:
             l_box, l_cls = ssd_loss_batched(model, {k: out[k][:nbx] for k in ("cls_logits", "bbox_regression")}, anchors0, targets,
                                             neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
                                             part_negatives=args.part_negatives, mine_protect=args.mine_protect,
-                                            neg_floor_empty=args.neg_floor_empty_only)
+                                            neg_floor_empty=args.neg_floor_empty_only, assign=args.assign, levels=levels0)
             il = out["image_logits"].float()
             # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area; plant-free
             # frame: uniform, weighted --neg-image-weight); unboxed stream: its label, or with --img-negatives the

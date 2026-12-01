@@ -243,9 +243,45 @@ def anchors_for(model: SSD, size: int, dev) -> torch.Tensor:
         return model.anchor_generator(ImageList(x0, [(size, size)]), feats)[0]
 
 
+def anchor_levels(model: SSD, size: int, dev) -> torch.Tensor:
+    """(A,) feature-level index of each anchor, in anchors_for order (DefaultBoxGenerator emits level by level)."""
+    with torch.no_grad():
+        was = model.training
+        feats = list(model.backbone.eval()(torch.zeros(1, 3, size, size, device=dev)).values())
+        model.backbone.train(was)
+    k = model.anchor_generator.num_anchors_per_location()
+    return torch.cat([torch.full((f.shape[-2] * f.shape[-1] * n,), i, dtype=torch.long, device=dev)
+                      for i, (f, n) in enumerate(zip(feats, k))])
+
+
+def atss_positives(gt: torch.Tensor, valid: torch.Tensor, anchors0: torch.Tensor, iou: torch.Tensor,
+                   levels: torch.Tensor, k: int = 9) -> torch.Tensor:
+    """D-053: ATSS assignment (Zhang et al. 2020) -> (B, G, A) positive mask. Per GT, the k anchors per feature level
+    whose centres are nearest the GT's centre are candidates; a candidate is positive when its IoU is at least the mean
+    + std of the candidates' IoUs and its centre lies inside the GT. A small GT gets the few anchors that fit it best
+    instead of only its forced best match; a large one gets about what IoU 0.5 gives it."""
+    gc = (gt[..., :2] + gt[..., 2:]) / 2                                             # (B, G, 2)
+    ac = (anchors0[:, :2] + anchors0[:, 2:]) / 2                                     # (A, 2)
+    dist = (gc[..., None, :] - ac).pow(2).sum(-1)                                    # (B, G, A)
+    cand = torch.zeros_like(iou, dtype=torch.bool)
+    for lv in range(int(levels.max()) + 1):
+        idx = (levels == lv).nonzero(as_tuple=True)[0]
+        top = dist[..., idx].topk(min(k, len(idx)), dim=-1, largest=False).indices
+        cand.scatter_(-1, idx[top], True)
+    cand &= valid[..., None]
+    ic = torch.where(cand, iou, torch.zeros_like(iou))
+    n = cand.sum(-1).clamp(min=1)
+    mean = ic.sum(-1) / n
+    std = ((torch.where(cand, iou - mean[..., None], torch.zeros_like(iou)) ** 2).sum(-1) / (n - 1).clamp(min=1)).sqrt()
+    inside = ((ac[:, 0] > gt[..., 0, None]) & (ac[:, 0] < gt[..., 2, None]) &
+              (ac[:, 1] > gt[..., 1, None]) & (ac[:, 1] < gt[..., 3, None]))
+    return cand & inside & (iou >= (mean + std)[..., None])
+
+
 def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thresh: float = 0.5,
                      neg_floor: int = 0, inside_ignore: float = 0.0, part_negatives: float = 0.0,
-                     stats: dict | None = None, mine_protect: float = 0.0, neg_floor_empty: bool = False):
+                     stats: dict | None = None, mine_protect: float = 0.0, neg_floor_empty: bool = False,
+                     assign: str = "iou", levels: torch.Tensor | None = None, atss_k: int = 9):
     """torchvision's SSD matching + loss (SSDMatcher at 0.5, smooth-L1 on encoded boxes, softmax CE with
     3:1 hard-negative mining, both normalised by the foreground count) for one shared anchor set, vectorised
     over the batch. torchvision loops over images and launches ~700 small kernels per step of 64 (87 ms vs
@@ -277,6 +313,8 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      best anchor) and no anchor half inside it, so inside_ignore protects nothing around it: the
                      neighbours that see the same plant were its hardest negatives. Anchors part_negatives lets be
                      mined (a part-sized anchor inside a flagged whole plant) stay minable.
+      assign         "iou" (SSD: IoU >= iou_thresh, plus each GT's best anchor) or "atss" (atss_positives, with the
+                     anchors' feature levels in `levels`; each GT still keeps its best anchor)
       neg_floor_empty  neg_floor applies only to images without a positive (plant-free frames); an image with
                      positives mines 3 x its positives, as torchvision's SSD (the floor of 32 bound on 79% of
                      real photos: 32 negatives against one small plant).
@@ -291,8 +329,15 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         n = len(t["boxes"])
         gt[i, :n], lab[i, :n], valid[i, :n] = t["boxes"], t["labels"], True
     iou = box_iou(gt.view(-1, 4), anchors0).view(B, G, A).masked_fill(~valid[..., None], -1.0)
-    best_v, matched = iou.max(1)                                          # best GT per anchor
-    matched = matched.masked_fill(best_v < iou_thresh, -1)
+    if assign == "atss":
+        assert levels is not None and len(levels) == A, "assign='atss' needs each anchor's feature level"
+        pos = atss_positives(gt, valid, anchors0, iou, levels, atss_k)
+        best_v, matched = iou.masked_fill(~pos, -1.0).max(1)              # an anchor positive for two GTs: higher IoU
+        matched = matched.masked_fill(best_v < 0, -1)
+    else:
+        assert assign == "iou", assign
+        best_v, matched = iou.max(1)                                      # best GT per anchor
+        matched = matched.masked_fill(best_v < iou_thresh, -1)
     best_a = iou.argmax(2)                                                # every GT keeps its best anchor
     bi, gi = valid.nonzero(as_tuple=True)
     matched[bi, best_a[bi, gi]] = gi

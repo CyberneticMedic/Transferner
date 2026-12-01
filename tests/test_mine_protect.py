@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import torch
+from torchvision.ops import box_iou
 
 from test_part_negatives import (MODEL, S, _items, _loss_and_grads, _photos, _random_batch, _same,
                                  _ssd_loss_batched_d049)
@@ -114,3 +115,51 @@ def test_composites_without_negatives():
             b = off[0]
             assert all(torch.equal(x, y) for x, y in zip(a[:3], b[:3]))
             assert a[4][1] is True and b[4][1] is False and len(b[4][0]) == 0
+
+
+# ------------------------------------------------------------------------------------------ D-053 ATSS assignment
+def _model_anchors(size=448):
+    from transferner.train.train_detector import anchor_levels, anchors_for, build
+    m = build(10, "mobilenetv4_conv_medium", size, pretrained=False, head="shared", min_ratio=0.1)
+    return m, anchors_for(m, size, "cpu"), anchor_levels(m, size, "cpu")
+
+
+def test_anchor_levels_follow_the_generator():
+    m, anchors, lv = _model_anchors()
+    assert len(lv) == len(anchors) == 6300 and lv.tolist() == sorted(lv.tolist())
+    assert torch.bincount(lv).tolist() == [28 * 28 * 6, 14 * 14 * 6, 7 * 7 * 6, 4 * 4 * 6, 2 * 2 * 6, 6]
+    wh = anchors[:, 2:] - anchors[:, :2]
+    for l in range(6):                                             # one level: the same 6 shapes everywhere (unclamped)
+        w = wh[lv == l]
+        assert len({tuple(x) for x in w[:6].round(decimals=2).tolist()}) <= 6
+
+
+def test_atss_gives_small_plants_more_positives_and_keeps_large_ones():
+    from transferner.train.train_detector import atss_positives
+    m, anchors, lv = _model_anchors()
+    gt = torch.tensor([[[204.0, 204.0, 228.0, 228.0], [60.0, 60.0, 360.0, 380.0]]])   # a 24 px plant, a 300 px one
+    valid = torch.tensor([[True, True]])
+    iou = box_iou(gt.view(-1, 4), anchors).view(1, 2, -1)
+    pos = atss_positives(gt, valid, anchors, iou, lv)
+    n_small, n_large = int(pos[0, 0].sum()), int(pos[0, 1].sum())
+    assert int((iou[0, 0] >= 0.5).sum()) == 0 and n_small >= 2          # IoU 0.5 gives it none (only the forced one)
+    assert n_large >= 1 and abs(n_large - int((iou[0, 1] >= 0.5).sum())) <= 12
+    c = (anchors[:, :2] + anchors[:, 2:]) / 2                           # positives' centres lie inside their GT
+    for g in range(2):
+        cc = c[pos[0, g]]
+        assert ((cc[:, 0] > gt[0, g, 0]) & (cc[:, 0] < gt[0, g, 2]) & (cc[:, 1] > gt[0, g, 1]) & (cc[:, 1] < gt[0, g, 3])).all()
+
+
+def test_atss_loss_runs_and_every_gt_keeps_a_positive():
+    m, anchors, lv = _model_anchors()
+    targets = [{"boxes": torch.tensor([[200.0, 200.0, 212.0, 212.0], [10.0, 10.0, 400.0, 420.0]]), "labels": torch.tensor([1, 2])},
+               {"boxes": torch.zeros(0, 4), "labels": torch.zeros(0, dtype=torch.long)}]
+    A = len(anchors)
+    reg, logits = torch.randn(2, A, 4, requires_grad=True), torch.randn(2, A, C, requires_grad=True)
+    st = {}
+    lb, lc = ssd_loss_batched(MODEL, {"bbox_regression": reg, "cls_logits": logits}, anchors, targets, assign="atss",
+                              levels=lv, neg_floor=32, inside_ignore=0.5, mine_protect=0.3, neg_floor_empty=True, stats=st)
+    (lb + lc).backward()
+    assert torch.isfinite(lb) and torch.isfinite(lc) and int(st["n_neg"][1, 0]) == 32
+    iou = box_iou(targets[0]["boxes"], anchors)
+    assert bool(st["blocked"][0, iou[0].argmax()]) and bool(st["blocked"][0, iou[1].argmax()])   # both GTs matched

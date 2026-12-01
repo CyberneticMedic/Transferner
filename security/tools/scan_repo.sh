@@ -71,8 +71,10 @@ $GIT grep -I -n -E '192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+|100\.(6[
 
 # ---------------------------------------------------------------- dangerous sinks
 hr "unsafe deserialization / exec sinks (python)"
+# \beval\( also matches model.eval() (torch: switch to inference mode), which is ~30 false
+# positives in this repo. Method calls on an object are filtered; a bare eval(/exec( is kept.
 grep -rn -E 'yaml\.load\(|yaml\.unsafe_load|pickle\.load|\beval\(|\bexec\(|shell=True|os\.system|verify=False|extractall' \
-  src scripts tests --include=*.py 2>/dev/null || echo "none"
+  src scripts tests --include=*.py 2>/dev/null | grep -vE '\.(eval|exec)\(' || echo "none"
 
 hr "torch.load without weights_only (informational; torch>=2.6 defaults to True)"
 grep -rn 'torch\.load' src --include=*.py 2>/dev/null | grep -v 'weights_only' | wc -l

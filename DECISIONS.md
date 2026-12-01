@@ -740,7 +740,9 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - Hit strata under 2% and at 2–10%.
   - With `--oi-presence-a/-b`, an `oi_gated` set: Open Images under the app's gate. The presence files come from a CPU pass, `ops/oi_presence_d051_<arm>.npz`.
   - pn against ctl on Y2t: hits under 25% −51 of 1,806 (−2.8%), so the trunk slices do not explain pn's small-plant loss.
-- Data: `manifests/boxes_v3t.parquet` is boxes_v3 without the 4,541 train trunk slices. `manifests/boxes_v3t_thin_ignore.parquet` holds them as ignore regions. Val and test are unchanged.
+- Data: `manifests/boxes_v3t.parquet` is boxes_v3 without the 4,541 train trunk slices.
+  - After `drop_nested` and the trainer's filters, 1,969 of them were training positives: train boxes go from 391,994 to 390,025.
+  - 434 photos lose their only box and leave the boxed stream. 3,731 ignore regions apply to the remaining train photos. `manifests/boxes_v3t_thin_ignore.parquet` holds them as ignore regions. Val and test are unchanged.
 - **Queued A/B** (`ops/scripts/ab_mining_d053.sh`, after the candid GPU stages, ~12:15; 3 × ~1 h 20 min). Cumulative arms on the pn recipe (from d046, 3,000 steps, `--part-negatives 0.3`), each compared with the one before:
   - m1 = pn + `--mine-protect 0.3 --neg-floor-empty-only`;
   - m2 = m1 + `--no-comp-negatives`;
@@ -749,7 +751,9 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **Input size so far:** hr640 against ctl on stored val gives Y2a hits +573 and OI +119, but false rectangles +0.14 per photo (+50%). Hits under 10% are +6 (n.s.). hr448 (the matched control) separates size from recipe.
 
 ### Proposed next, not done (need a decision or the A/B)
-- Gate: OR with box objectness (τ 0.7–0.8), or gate on the region windows' maximum. Score Open Images with the gate in `box_rules`.
+- Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
+  - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.
+  - Score Open Images with the gate (`--oi-presence-a/-b`) from now on.
 - Float `boxes` output in the next export.
 - If m1–m3 help: carry them into the full retrain. Then try a stride-8 level or ATSS-style assignment, the in-between tall anchors, zoom-out on the real-photo stream, and per-GT loss weights. All need an export and app check.
 - Yardsticks: add <1% and <2% strata, and treat trunk slices as ambiguous like wildflowers.

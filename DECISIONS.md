@@ -675,6 +675,7 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - Open Images val (1,906 photos, float ctl): 66% of photos are gated (the audit's INT8 run: 67%). Among photos whose largest plant is under 10% of the frame, 94% are gated.
   - App hits on Open Images: 1,294 ungated, 516 gated. Plants under 2% of the frame: 172 → 8. Plants at 2–10%: 337 → 25.
   - Every Open Images number in D-046 to D-052 was scored without the gate, so it overstates what the phone shows about 2.5×. Our yardsticks never measured this.
+  - **The warning gate does the same to the live toxic row** (`presence_warn` 0.1982, fitted on close-ups of toxic genera). It hides the row on 50% of Open Images plant photos, and on 79–81% when the largest plant is under 10% of the frame (float ctl; audit INT8: 55% and 84%). The capture result (BioCLIP) is not affected. For distant plants the live row is mostly absent, not silent by design. Any change is a safety trade and is the user's.
   - On iNat val the gate removes 23–28% of the small-plant misses (see 3). It grows with the plants in the frame: 5% of targets are gated on single-plant photos, 11% with 2, 18% with 3–4, and 45% with 5 or more.
   - **Fix measured (float ctl): show boxes when the gate passes OR the top box's objectness is at least τ.** The plant-free cost is the share of 8,483 plant-free val frames that then show a box.
 

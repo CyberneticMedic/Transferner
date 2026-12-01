@@ -854,6 +854,11 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - **m2** (m1 + `--no-comp-negatives`) against m1: about neutral. Hits +10 (n.s.), 2–10% +9 [+1, +18], Open Images +62 [+39, +85].
   - m3 and m4 share m1's flaw. Their pairwise compares (trunk slices out against m2, ATSS against m3) still isolate their own change.
   - **m3** (m2 + trunk slices as ignore regions, `boxes_v3t`) against m2, all real val photos (Y2t): hits +100 [+39, +161], AP50 +0.011, false rectangles +0.012, under 25% +15 (n.s.); Open Images +34 [+8, +61]. On scenes, 2–10% is −4 [−8, −1] of 56. Mildly positive: keep the trunk-free manifest for the retrain. Training-time scene AP50 stays at m1's lower level (0.447 against pn's 0.534).
+  - **m4** (m3 + `--assign atss`) against m3, all real val photos (Y2t):
+    - Hits +35 (n.s.), AP50 +0.0065 [+0.0034, +0.0093], false rectangles +0.0135.
+    - **Under 2% of the frame: 4 → 10 of 99 [+2, +11]**, the only arm so far that moves the tiniest plants. Under 10%: +10 (n.s.). Under 25%: −15 (n.s.).
+    - Open Images hits +44 [+15, +74], but false rectangles +0.071 per photo. Training-time plant-free box rate 0.122 → 0.165; scene AP50 0.447 → 0.427.
+    - Verdict: ATSS gives tiny plants positives they never had, at a cost in false boxes, most of all on plant-free frames. It is a candidate for the retrain only with the false-box cost paid back, for example by a stricter slider. That needs a matched-precision comparison.
   - **Queued** (`ops/scripts/ab_mining2_d053.sh`, after m4, about 45 minutes each):
     - m1a = pn + `--neg-floor-empty-only`;
     - m1b = pn + `--mine-protect 0.3 --mine-protect-px 64`;

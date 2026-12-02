@@ -942,6 +942,12 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - At today's cost the presence gate shows boxes on 2.9× the OI photos whose largest plant is under 2% of the frame, and 4× those at 2–10%, but loses 2–3 points on iNat close-ups and scenes. An OR of the two gates at the same cost does not escape that trade (best OR: OI 0.46, iNat ≥ 25% 0.91).
     - At 2% plant-free cost the presence gate matches top-5 on iNat and wins on OI (0.645 against 0.566).
     - Using it needs an export output, a sidecar entry, app code and a gate re-fit. The cost point is the user's choice.
+- **m7 (D-049's "if revisited": only the box check's whole-plant rejects as ignore regions,** `manifests/boxes_v3_ignore_whole.parquet`: 23,434 train boxes on 15,042 photos, 9,715 of them under 0.5% of the frame) against pn:
+  - All real val photos: AP50 −0.008 [−0.010, −0.002], hits −187 [−278, −106], under 25% −30 [−56, −3], under 10% −28 [−41, −14], false rectangles +15 (n.s.). Scenes: neutral.
+  - Open Images at 0.25: 1,274 hits against pn's 1,280, the same by size; training-time OI AP50 0.277 against 0.272.
+  - **Closed:** teaching the rejected small whole plants as background is not what hides distant plants. Ignoring them costs small-plant hits.
+- **Open Images at 0.25 for the other arms** (pn: 1,280 hits; 10 / 39 / 115 / 329 / 209 / 578 by size; 0.389 false per photo): m5 1,293 (0.375 false), m6 1,289 (0.390). None moves the sizes under 2%.
+- **Pool check, first run void:** the gate helper ran the model in train mode after `encounter_eval` (which ends in train mode), so BatchNorm statistics moved and every number after the first line is wrong. The one valid number is pn's pool top-1 on today's pool, 0.863 (the trainer's 0.863). The fixed script runs again after m8.
 - **Where Open Images plants are lost** (pn, OI val, 1,906 photos and 4,869 human boxes; ungated). 31% of the OI targets are under 0.5% of the frame (under 32 px at 448). Share of targets with a detection at IoU ≥ 0.5, by stage:
 
   | Stage | < 0.5% (1,515) | 0.5–1% (420) | 1–2% (481) | 2–10% (1,003) | 10–25% (385) | ≥ 25% (1,065) |

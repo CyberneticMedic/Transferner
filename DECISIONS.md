@@ -923,7 +923,16 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - The whole-frame stream leaves out the box manifest's val/test photos and their observations: 21,124 of 1,614,525.
     - `--candid` leaves out photos of those observations: 703 of 30,634.
     - The regional pool and trait set read `--emb`'s val without the box manifest's train photos and observations. The pool is 7,503 photos (20,352 today); the trait set 7,790.
-    - A GPU check of pn's pool metrics on today's pool (seen and unseen halves) and on the clean pool is queued after m6.
+    - **Size of the inflation** (pn, GPU, `pool_check.py` second run; the first was void, see below):
+
+      | Pool | Photos | pool top-1 | encounter top-1 | top-50 recall | top-5 gate passes (0.5233) |
+      |---|---|---|---|---|---|
+      | Today's (img_emb v1 val, regional) | 20,352 | 0.863 | 0.878 | 0.874 | 97.48% |
+      | its photos in img_emb_v2's train | 14,160 | 0.873 | 0.886 | 0.881 | 97.54% |
+      | its other photos | 6,192 | 0.840 | 0.864 | 0.853 | 97.37% |
+      | `--clean-split` pool | 7,502 | 0.847 | 0.864 | 0.866 | 97.47% |
+
+      Pool top-1 reads about 1.6 points high, encounter top-1 about 1.4. The gate's calibration pool (`presence_gate.py` reads the same v1 pool) is not materially affected: 97.5% pass on either half.
   - A full re-split of `boxes_v3` to `splits.parquet` would also clean the box stream. It would invalidate every val target table and yardstick, so it is not proposed now.
 - **m6 (`--presence-head 1.0`) against pn:**
   - All real val photos: AP50 +0.0175 [+0.014, +0.022], hits +146 [+62, +229], false rectangles −546 [−671, −411], under 10% −12 (n.s.), false brackets +108 [+46, +161].

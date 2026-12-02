@@ -1076,6 +1076,31 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - The full retrain had run 25 minutes (about 1,700 of 33,194 steps) on the old manifest. It was stopped by PID and restarted at 01:41 on the fixed one; the stopped log is `train-mnv4_live_d053_full.stopped-0150.log`.
   - The v1 manifest, which the yardsticks and the pn-recipe arms read, is unchanged, so earlier numbers stay comparable. From now on, read plant-free costs on the clean subset as well: the v1 val paths whose v2 kind is `plant_free`.
 
+### Two app-side losses, measured (2026-12-02 night; d046 float on CPU; the app is another workstream's, so nothing changed there)
+- **A landscape hold turns the scene sideways** (finding 7's suspicion, confirmed in code). The app is portrait-locked (`AndroidManifest.xml`) and turns frames by the sensor's `rotationDegrees` only (`AppViewModel.kt:818`), which a portrait-locked display never changes. Open Images val, 640 px long side, app rule B0 at 0.25 (scratch `rot_oi.py`, `rot_score.py`):
+
+  | Frame | Hits, no gate | < 0.5% / 0.5–1% / 1–2% / 2–10% / 10–25% / ≥ 25% | False per photo | Gate pass | Hits under today's gate |
+  |---|---|---|---|---|---|
+  | upright | 1,238 | 6 / 31 / 94 / 315 / 209 / 583 | 0.366 | 0.328 | 494 |
+  | turned 90° | 875 | 1 / 10 / 35 / 146 / 138 / 545 | 0.249 | 0.308 | 444 |
+
+  - Sideways, plants under 10% of the frame drop from 446 to 192 (−57%); plants over 25% lose 7%. Turning frames by the device's physical orientation (an `OrientationEventListener` setting the analysis use case's target rotation) would fix it. How often the user holds the phone sideways is unknown.
+- **The box tracker hides small plants while the camera moves** (`Live.kt` BoxTracker: IoU ≥ 0.3 against the EMA box, 2 hits to show, 2 misses to drop, 4 tracks, 3 shown; walk mode runs at `walk_fps` 4, about 268 ms per frame in the user's logs).
+  - Simulation (scratch `tracker_sim.py`, `tracker_eval.py`): 400 Open Images val photos holding a plant under 4% of the photo, viewed through a window of 0.6 × the photo that pans right by 1–10% of its width per frame for 6 frames, with a small vertical shake; d046 float, B0 at 0.25; a Python port of the tracker replayed on the organized boxes. Retention = frames a target is shown / frames an organized box hits it (frames 1–5):
+
+    | Pan per frame (per second at 4 fps) | < 1% of the frame | 1–2% | 2–10% | 10–25% | ≥ 25% | Shown boxes per frame |
+    |---|---|---|---|---|---|---|
+    | 1% (4%/s) | 0.62 | 0.58 | 0.95 | 1.13 | 1.00 | 1.25 |
+    | 2.5% (9%/s) | 0.41 | 0.53 | 0.87 | 0.89 | 0.88 | 1.23 |
+    | 5% (19%/s) | 0.09 | 0.26 | 0.66 | 0.98 | 0.84 | 1.22 |
+    | 10% (37%/s) | 0.10 | 0.07 | 0.34 | 0.63 | 0.78 | 1.10 |
+
+    Retention can exceed 1: a confirmed box coasts on, or its EMA box hits, in frames where organize kept none.
+  - **Not the cause:** the match rule (IoU 0.1, matching the last raw box instead of the EMA box, a centre-distance match within half the box side), more track slots (8) and shorter coasting (1 miss) each move small-plant retention by a few points at most.
+  - **The cause is the two-hit confirmation on flickering small detections.** A small plant's box comes and goes between frames, and by the time it returns the camera has moved more than its own width, so it starts a new track instead of confirming the old one. Showing a box on its first frame (`confirm 1`) keeps 0.65–0.78 of the small-plant frames at every speed, but draws 13% (slow pan) to 50% (fast pan) more boxes per frame, the flicker the tracker exists to stop.
+  - In the user's walks, 150 frames passed the gate with a box at 0.25 or more and 103 showed one. 19 of the 47 losses are the confirmation rule's first frames; no shown box was under 10% of the frame.
+  - Options, all the user's: a confirmation rule by size or score (show a small box at once when its score is high); motion compensation (shift tracks by the frame's median box motion or the gyroscope) before matching; a higher `walk_fps` if the battery allows (8 fps halves the motion per frame). Steadier small-plant scores from the model would help every option.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

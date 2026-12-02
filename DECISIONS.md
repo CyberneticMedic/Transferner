@@ -962,6 +962,22 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - **OI's false rectangles are mostly unlabelled plants.** Of 40 random OI false rectangles at 0.25 (contact sheet, by eye), about 25 lie on vegetation OI does not box (trees, shrubs, a palm, a houseplant, dandelions, a hanging basket) or on another extent of a labelled plant. About 6 lie on no plant (a cyclist, a rider, a reindeer, a boy, a speaker stack), and the rest on parts or ambiguous scenes. OI hits at a fixed slider are a sound measure; OI false rectangles overstate the false-alarm cost about threefold, and matched-OI-precision comparisons undervalue any change that shows more boxes. Precision is better read on the real val photos and plant-free frames.
   - Read that way, raised caps are a cheap clutter lever: +10% OI hits for +5% false rectangles on real val photos. Six boxes on screen is a product choice (clutter on the live view), so it is left to the user.
   - Small plants under 0.5% are lost to proposals. From 0.5% to 10% they are lost to their scores against the false positives' and to the caps.
+- **A zoomed tile pass at inference finds them** (no retraining; pn, float, CPU; scratch `tile_oi_views.py`, `tile_val.py`, `tile_cond.py`; per-view boxes in `ops/tile_d053/`):
+  - Frames as the phone sees them: downscaled to a 640 px long side (the analysis stream is 640 × 480; val photos from their verified high-res copy). Views: the full frame and the four overlapping 0.6 × 0.6 quadrants, each squashed to 448 (1.67× zoom).
+  - Merge: tile boxes back in frame coordinates; drop those touching an inner tile edge (cut plants) and those covering 2% of the frame or more (the full frame's job); NMS 0.55 with the full frame's boxes; then the app rule B0 at 0.25 and the gate as today.
+  - The CPU full-frame pipeline reproduces the GPU dump (OI 1,274 hits against 1,280).
+
+    | At 0.25 | OI hits | OI < 0.5% / 0.5–1% / 1–2% (1,515 / 420 / 481) | OI false per photo | Scenes false per photo | Other val photos false per photo | Plant-free frames showing a box |
+    |---|---|---|---|---|---|---|
+    | Full frame (today) | 1,274 | 8 / 34 / 105 | 0.373 | 0.171 | 0.170 | 0.92% |
+    | + tiles | 1,359 | 55 / 61 / 125 | 0.407 | 0.226 | 0.211 | 0.94% |
+    | + tiles when the full frame's top box covers < 25% | 1,352 | 51 / 58 / 123 | 0.401 | 0.211 | 0.190 | 0.94% |
+    | + tiles under 1%, when the top box covers < 10% | 1,314 | 48 / 56 / 91 | 0.386 | 0.185 | 0.176 | 0.93% |
+
+  - Larger OI plants are unchanged; whole-plant hits on val photos are unchanged (their targets hold almost no plants under 2%: the box check rejects most).
+  - Keeping tile boxes of any size up to 9% of the frame adds hits at 2–10% (423 against 330) but loses large plants and costs more (OI false 0.51). Suppressing tile boxes inside a confident full-frame box removes hits, not false boxes.
+  - **What the extra val false boxes are** (40 random tile-added ones, by eye): mostly a single leaf or a single flower in a close-up, some small seedlings or moss clumps. Hence the close-up condition. On plant-free frames the gate already blocks 98.7% of frames, so tiles cost nothing there.
+  - **Phone cost:** the Moto's live frame is 87 ms p50 (model 63 ms, preprocessing 23 ms; device log 2026-11-30) against the user's 200 ms budget. Four tiles every frame do not fit. Full frame plus one tile per frame, round robin (each quadrant every 4th frame, the tracker holding its boxes), is about 175 ms p50. It needs app work (Live.kt: the tile schedule, the box mapping and merge, the close-up condition) and a tuning entry; the Kotlin must match the Python port. Not done: the app is another workstream's, and it is the user's call.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

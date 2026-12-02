@@ -1191,10 +1191,37 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **The checkpoint selection key picked the init.** `results/tables/detector_live.csv` records `best_step` 0 for this run. The d046 preset's key is pool top-1 + 0.25 × the mean of composite, scene and Open Images AP50 − 0.25 × the raw plant-free box rate. That gives 0.9851 at step 0 against 0.9841 at the end: pool +0.008 and the box term even, but the raw box rate (0.087 → 0.123) costs 0.009. That rate is measured before the gate, which absorbs it (above), and the AP50 terms ignore the app's rule and the matched-precision view where the model wins. For a run from a shipped model, read `final.pt` and the app-level yardsticks, not `best.pt`.
   - A better key would measure plant-free frames that show a box (the gate included) and use a matched-precision hit count. It is not changed here, so that running arms stay comparable.
 
+### ATSS and real-photo zoom-out: two seeds each (2026-12-02 morning)
+- **Arms** (`ops/scripts/ab_small_d053.sh`; the pn recipe, from d046, 3,000 steps; compared with pn and pn_s1 on the same seed): `at` = `--assign atss`; `zo` = `--real-zoom-out 0.3` (the real-photo stream zooms out onto plant-free frames, s ~ U(1, 3)); `at_s1` and `zo_s1` repeat them with `--seed 1`. Tables `results/tables/box_small_{at,zo,at_s1,zo_s1}_vs_{pn,pn_s1}_d053.csv`; scratch `matched1.py`, `oi_size_sweep.py`, `fate.py`, `caps_sweep.py`.
+- **Training val:** OI AP50 0.285 and 0.292 for ATSS against 0.272 and 0.282 for pn and pn_s1; zoom-out 0.273 and 0.274. Scene AP50: ATSS 0.522 and 0.525, zoom-out 0.552 and 0.543, pn 0.534 and 0.533. Raw plant-free box rate: ATSS 0.109 and 0.113, pn 0.097 and 0.101.
+- **At a matched false rate** (0.160 Y2t false rectangles per real val photo; Open Images at 0.39 false rectangles per photo, by share of the frame):
+
+  | Model | Real whole-plant hits | < 25% | < 10% | OI hits | OI < 0.5% | 0.5–1% | 1–2% | 2–10% | ≥ 25% |
+  |---|---|---|---|---|---|---|---|---|---|
+  | pn / pn_s1 | 19,219 / 19,377 | 863 / 852 | 202 / 200 | 1,282 / 1,320 | 10 / 10 | 39 / 45 | 115 / 115 | 329 / 329 | 579 / 609 |
+  | ATSS (at / at_s1) | 18,919 / 19,236 | 834 / 844 | 193 / 203 | 1,308 / 1,322 | **34 / 30** | 45 / 50 | 122 / 117 | 339 / 328 | 563 / 584 |
+  | zoom-out (zo / zo_s1) | 18,644 / 18,897 | 853 / 866 | 199 / 203 | 1,267 / 1,304 | 9 / 9 | 35 / 35 | 105 / 107 | 330 / 333 | 574 / 606 |
+  | full (for scale) | 19,706 | 888 | 205 | 1,339 | 6 | 37 | 98 | 345 | 636 |
+
+- **Zoom-out is a loss on both seeds.** At matched precision it loses 480–575 real whole-plant hits, almost all on plants that fill the frame (at 0.25, ≥ 80% of the frame −251 and −394). It draws 118–271 fewer false "fills the frame" brackets, and leaves small plants and Open Images where they were. Dropped.
+- **ATSS triples the tiniest Open Images plants on both seeds** (under 0.5% of the frame: 8–10 → 30–34 hits at a matched false rate; at 0.25, +63 and +49 Open Images hits, both intervals above zero). It loses 141–300 real whole-plant hits at matched precision, and more plants ≥ 25% of the frame get no box near them at all (real val 266 and 212 against 170 for pn_s1; Open Images 195 and 182 against 135). `fate.py`.
+- **Why, counted on the 448 px anchor set** (`atss_count.py`; random square and 2:1 boxes):
+
+  | Box side (share of frame) | IoU ≥ 0.5 positives | ATSS positives | Lowest ATSS positive IoU |
+  |---|---|---|---|
+  | 20–30 px (0.2–0.45%) | 1 (the forced best anchor) | 6–7 | 0.16–0.28 |
+  | 45–64 px (1–2%) | 3–5 | 7.5–9 | 0.33–0.37 |
+  | 90 px (4%) | 7–8 | 8 | 0.36–0.38 |
+  | 128–256 px (8–33%) | 11–14 | 6.5–10.7 | 0.45–0.54 |
+
+  ATSS gives a plant under the 45 px anchor floor six or seven positives instead of one. That is the Open Images gain. It halves the positives of plants over about 8% of the frame, which explains the large-plant losses. It also swaps about half of a 45–90 px plant's IoU ≥ 0.5 anchors for IoU ~0.35 ones.
+- **The app's caps hide part of the gain.** ATSS's extra small boxes score ≥ 0.25 but rank past the 6-candidate cap: under 2% of the frame, "rank > 6, score ≥ 0.25" holds 236 Open Images targets for at against 104 for pn_s1, and the kept and shown caps take more. With 12 candidates, 6 kept and 6 shown, ATSS reaches 56 and 49 hits under 0.5% at 0.25, against 11 and 12 for pn, at a higher Open Images false rate (0.62–0.66 against 0.52–0.55). Real hits barely move. `caps_sweep.py`.
+- **Next arm, running:** `--assign atss_small` (`ops/scripts/ab_atss_small_d053.sh`, arms `as` and `as_s1`). Every plant keeps its IoU ≥ 0.5 positives, and plants under `--atss-max-px` 64 (2% of the frame) also get their ATSS positives. Large plants train exactly as today (`tests/test_mine_protect.py`).
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.
   - Score Open Images with the gate (`--oi-presence-a/-b`) from now on.
 - Float `boxes` output in the next export.
-- If m1–m3 help: carry them into the full retrain. Then try a stride-8 level or ATSS-style assignment, the in-between tall anchors, zoom-out on the real-photo stream, and per-GT loss weights. All need an export and app check.
+- If m1–m3 help: carry them into the full retrain. Then try a stride-8 level or ATSS-style assignment, the in-between tall anchors, zoom-out on the real-photo stream, and per-GT loss weights. All need an export and app check. (2026-12-02: ATSS and zoom-out are measured above; zoom-out is dropped, `atss_small` is running.)
 - Yardsticks: add <1% and <2% strata, and treat trunk slices as ambiguous like wildflowers.

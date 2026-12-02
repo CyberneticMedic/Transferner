@@ -1165,9 +1165,12 @@ def main() -> None:
                     "without it the whole-frame anchor and large plants' enclosing anchors are protected too")
     ap.add_argument("--neg-floor-empty-only", action="store_true", help="D-053: --neg-floor only on images without a "
                     "positive (plant-free frames); images with plants mine 3 x their positives")
-    ap.add_argument("--assign", choices=["iou", "atss"], default="iou", help="D-053: SSD anchor assignment: IoU >= 0.5 "
-                    "(today) or ATSS (adaptive per-GT IoU threshold over the 9 nearest anchors per level; small plants get "
-                    "more than their one forced anchor)")
+    ap.add_argument("--assign", choices=["iou", "atss", "atss_small"], default="iou", help="D-053: SSD anchor assignment: "
+                    "IoU >= 0.5 (today), ATSS (adaptive per-GT IoU threshold over the 9 nearest anchors per level; small "
+                    "plants get more than their one forced anchor, large ones half their positives), or atss_small (IoU >= "
+                    "0.5 for every plant, plus ATSS positives for plants under --atss-max-px)")
+    ap.add_argument("--atss-max-px", type=float, default=64.0, help="D-053: --assign atss_small adds ATSS positives to "
+                    "plants with sqrt(box area) under this many pixels of the training frame (64 at 448 = 2%% of the frame)")
     ap.add_argument("--no-comp-negatives", action="store_true", help="D-053: composites mine no hard negatives (the "
                     "trees and shrubs of their vegetation canvases are not taught as background)")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
@@ -1476,9 +1479,12 @@ def main() -> None:
     scaler = torch.amp.GradScaler()
     amp = torch.autocast("cuda", dtype=torch.float16)
     anchors0 = anchors_for(model, size, dev)
-    levels0 = anchor_levels(model, size, dev) if args.assign == "atss" else None
+    levels0 = anchor_levels(model, size, dev) if args.assign != "iou" else None
     if args.assign == "atss":
         print("D-053 ATSS assignment: per GT, the 9 anchors per level nearest its centre are candidates", flush=True)
+    elif args.assign == "atss_small":
+        print(f"D-053 atss_small assignment: IoU >= 0.5 for every plant, plus ATSS positives for plants under "
+              f"{args.atss_max_px:g} px (sqrt of box area at {size} px)", flush=True)
     im = pd.read_parquet(root / "manifests/images.parquet", columns=["path", "source"]).set_index("path").source
     regional = lambda items: [x for x in items if im.get(x[0]) == "gbif_regional"]
     val_reg = regional(splits["val"])
@@ -1558,7 +1564,7 @@ def main() -> None:
                                             neg_floor=args.neg_floor, inside_ignore=args.inside_ignore,
                                             part_negatives=args.part_negatives, mine_protect=args.mine_protect,
                                             neg_floor_empty=args.neg_floor_empty_only, assign=args.assign, levels=levels0,
-                                            mine_protect_px=args.mine_protect_px)
+                                            mine_protect_px=args.mine_protect_px, atss_max_px=args.atss_max_px)
             il = out["image_logits"].float()
             # boxed stream: soft whole-frame targets (photo: its genus; composite: pasted genera by area; plant-free
             # frame: uniform, weighted --neg-image-weight); unboxed stream: its label, or with --img-negatives the

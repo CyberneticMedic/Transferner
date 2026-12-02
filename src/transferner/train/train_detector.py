@@ -296,7 +296,7 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      neg_floor: int = 0, inside_ignore: float = 0.0, part_negatives: float = 0.0,
                      stats: dict | None = None, mine_protect: float = 0.0, neg_floor_empty: bool = False,
                      assign: str = "iou", levels: torch.Tensor | None = None, atss_k: int = 9,
-                     mine_protect_px: float = 0.0):
+                     mine_protect_px: float = 0.0, atss_max_px: float = 64.0):
     """torchvision's SSD matching + loss (SSDMatcher at 0.5, smooth-L1 on encoded boxes, softmax CE with
     3:1 hard-negative mining, both normalised by the foreground count) for one shared anchor set, vectorised
     over the batch. torchvision loops over images and launches ~700 small kernels per step of 64 (87 ms vs
@@ -334,7 +334,13 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      enclosing anchors of large plants too: m1 drew 2,132 more false 'fills the frame' brackets on val
                      and lost small-plant hits (-37 under 25% of the frame).
       assign         "iou" (SSD: IoU >= iou_thresh, plus each GT's best anchor) or "atss" (atss_positives, with the
-                     anchors' feature levels in `levels`; each GT still keeps its best anchor)
+                     anchors' feature levels in `levels`; each GT still keeps its best anchor) or "atss_small": the
+                     IoU >= iou_thresh positives of every GT, plus the ATSS positives of GTs with sqrt(area) <
+                     atss_max_px. Plain ATSS gives a 24-45 px plant 6-7 positives instead of its one forced anchor,
+                     but it also halves the positives of plants over ~8% of the frame (13.7 -> 6.5 at 128 px) and
+                     swaps half of a 45-90 px plant's IoU >= 0.5 anchors for IoU ~0.35 ones (D-053 arms at/at_s1:
+                     Open Images < 0.5% of the frame 8-10 -> 30-34 hits, real val whole-plant hits -141 to -300 at
+                     matched precision, 'no box at all' on plants >= 25% of the frame up a third).
       neg_floor_empty  neg_floor applies only to images without a positive (plant-free frames); an image with
                      positives mines 3 x its positives, as torchvision's SSD (the floor of 32 bound on 79% of
                      real photos: 32 negatives against one small plant).
@@ -349,9 +355,13 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         n = len(t["boxes"])
         gt[i, :n], lab[i, :n], valid[i, :n] = t["boxes"], t["labels"], True
     iou = box_iou(gt.view(-1, 4), anchors0).view(B, G, A).masked_fill(~valid[..., None], -1.0)
-    if assign == "atss":
-        assert levels is not None and len(levels) == A, "assign='atss' needs each anchor's feature level"
+    if assign in ("atss", "atss_small"):
+        assert levels is not None and len(levels) == A, f"assign='{assign}' needs each anchor's feature level"
         pos = atss_positives(gt, valid, anchors0, iou, levels, atss_k)
+        if assign == "atss_small":
+            wh = (gt[..., 2:] - gt[..., :2]).clamp(min=0)
+            small = (wh[..., 0] * wh[..., 1]).sqrt() < atss_max_px                    # (B, G)
+            pos = (pos & small[..., None]) | (iou >= iou_thresh)
         best_v, matched = iou.masked_fill(~pos, -1.0).max(1)              # an anchor positive for two GTs: higher IoU
         matched = matched.masked_fill(best_v < 0, -1)
     else:

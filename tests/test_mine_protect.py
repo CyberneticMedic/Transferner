@@ -187,3 +187,21 @@ def test_atss_loss_runs_and_every_gt_keeps_a_positive():
     assert torch.isfinite(lb) and torch.isfinite(lc) and int(st["n_neg"][1, 0]) == 32
     iou = box_iou(targets[0]["boxes"], anchors)
     assert bool(st["blocked"][0, iou[0].argmax()]) and bool(st["blocked"][0, iou[1].argmax()])   # both GTs matched
+
+
+def test_atss_small_keeps_iou_positives_and_adds_atss_only_for_small_plants():
+    m, anchors, lv = _model_anchors()
+    boxes = [[204.0, 204.0, 228.0, 228.0], [60.0, 60.0, 360.0, 380.0]]           # a 24 px plant, a 300 px one
+    targets = [{"boxes": torch.tensor([b]), "labels": torch.tensor([1])} for b in boxes]
+    A = len(anchors)
+    reg, logits = torch.zeros(2, A, 4), torch.zeros(2, A, C)
+    fg = {}
+    for mode in ("iou", "atss", "atss_small"):
+        st = {}                                       # no ignore rules: "blocked" is exactly the positive set
+        ssd_loss_batched(MODEL, {"bbox_regression": reg, "cls_logits": logits}, anchors, targets, assign=mode, levels=lv,
+                         stats=st)
+        fg[mode] = st["blocked"]
+    assert int(fg["iou"][0].sum()) == 1 and int(fg["atss_small"][0].sum()) == int(fg["atss"][0].sum()) >= 2
+    assert bool((fg["atss_small"][1] == fg["iou"][1]).all())                    # the 300 px plant: today's positives
+    assert int(fg["atss"][1].sum()) < int(fg["iou"][1].sum())                    # (plain ATSS gives it fewer)
+    assert bool((fg["atss_small"] | ~fg["iou"]).all())                           # every IoU >= 0.5 positive is kept

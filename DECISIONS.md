@@ -1184,10 +1184,12 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - The presence logit is stronger here than on m6 (0.527 at 0.14%), the same head at 3,000 steps.
   - Real < 10% at today's gate is lower for the full model (0.812 against 0.844) because fewer of its boxes reach 0.25, the same conservatism as above.
 - **Verdict: the full retrain is better than d046 and is the ship candidate.** At matched precision it wins every count, small plants included, and its presence logit is the best gate measured. Nothing is exported or published. Shipping it needs, all the user's:
-  1. An INT8 export with the D-053 export fixes (boxes range over all levels, objectness shift), checked against float as before.
+  1. An INT8 export with the D-053 export fixes (boxes range over all levels, objectness shift), checked against float as before. Export `final.pt`: the run's `best.pt` is step 0, a copy of d046 (next bullet).
   2. A slider and second-box choice. At today's tuning it draws 41% fewer false rectangles on real photos and 6% fewer small-plant hits (under 25%). With second boxes needing only the slider (floor 0.25, offset 0) it beats today's d046 on real false rectangles and on every hit count.
   3. The gate. Today's top-5 gate works unchanged. The presence logit at 5.02 needs the export to emit it and the app to read it (`presence_boxes` on a new output).
   4. Re-fitting `presence_warn` and `presence_boxes` (`presence_gate.py`). The warning gate is a safety trade and stays the user's.
+- **The checkpoint selection key picked the init.** `results/tables/detector_live.csv` records `best_step` 0 for this run. The d046 preset's key is pool top-1 + 0.25 × the mean of composite, scene and Open Images AP50 − 0.25 × the raw plant-free box rate. That gives 0.9851 at step 0 against 0.9841 at the end: pool +0.008 and the box term even, but the raw box rate (0.087 → 0.123) costs 0.009. That rate is measured before the gate, which absorbs it (above), and the AP50 terms ignore the app's rule and the matched-precision view where the model wins. For a run from a shipped model, read `final.pt` and the app-level yardsticks, not `best.pt`.
+  - A better key would measure plant-free frames that show a box (the gate included) and use a matched-precision hit count. It is not changed here, so that running arms stay comparable.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

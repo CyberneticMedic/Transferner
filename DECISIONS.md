@@ -925,6 +925,20 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - The regional pool and trait set read `--emb`'s val without the box manifest's train photos and observations. The pool is 7,503 photos (20,352 today); the trait set 7,790.
     - A GPU check of pn's pool metrics on today's pool (seen and unseen halves) and on the clean pool is queued after m6.
   - A full re-split of `boxes_v3` to `splits.parquet` would also clean the box stream. It would invalidate every val target table and yardstick, so it is not proposed now.
+- **Where Open Images plants are lost** (pn, OI val, 1,906 photos and 4,869 human boxes; ungated). 31% of the OI targets are under 0.5% of the frame (under 32 px at 448). Share of targets with a detection at IoU ≥ 0.5, by stage:
+
+  | Stage | < 0.5% (1,515) | 0.5–1% (420) | 1–2% (481) | 2–10% (1,003) | 10–25% (385) | ≥ 25% (1,065) |
+  |---|---|---|---|---|---|---|
+  | Any raw detection (top 100 after NMS) | 0.118 | 0.602 | 0.740 | 0.820 | 0.919 | 0.842 |
+  | Raw, score ≥ 0.25 | 0.028 | 0.276 | 0.464 | 0.559 | 0.668 | 0.608 |
+  | App rule B0 at 0.25 | 0.007 | 0.095 | 0.243 | 0.344 | 0.556 | 0.564 |
+
+  - Under 0.5% there is rarely any candidate: the anchors start at 45 px (the floor of finding 3a).
+  - From 0.5% to 10%, the app rule keeps about half of the scored hits. Its caps are a second threshold (secondary boxes need max(slider + 0.15, 0.4)), at most 6 candidates, 4 kept and 3 shown.
+  - **Raising the caps** (12 candidates, 6 kept, 6 shown) at 0.25: OI hits 1,280 → 1,405 (+125; 0.5–10%: +111), OI false rectangles 0.39 → 0.55 per photo. Real val photos: hits +49, false rectangles 0.172 → 0.181. Scenes: hits +2, false 0.167 → 0.179. A secondary threshold equal to the slider adds more hits but costs more (real val false 0.28 per photo).
+  - **OI's false rectangles are mostly unlabelled plants.** Of 40 random OI false rectangles at 0.25 (contact sheet, by eye), about 25 lie on vegetation OI does not box (trees, shrubs, a palm, a houseplant, dandelions, a hanging basket) or on another extent of a labelled plant. About 6 lie on no plant (a cyclist, a rider, a reindeer, a boy, a speaker stack), and the rest on parts or ambiguous scenes. OI hits at a fixed slider are a sound measure; OI false rectangles overstate the false-alarm cost about threefold, and matched-OI-precision comparisons undervalue any change that shows more boxes. Precision is better read on the real val photos and plant-free frames.
+  - Read that way, raised caps are a cheap clutter lever: +10% OI hits for +5% false rectangles on real val photos. Six boxes on screen is a product choice (clutter on the live view), so it is left to the user.
+  - Small plants under 0.5% are lost to proposals. From 0.5% to 10% they are lost to their scores against the false positives' and to the caps.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

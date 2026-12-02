@@ -743,13 +743,14 @@ CANDID_PHOTOS = "manifests/candid_photos.parquet"
 
 def candid_items(root, genera: list, boxes_path: str = CANDID_BOXES, ignore_path: str = CANDID_IGNORE,
                  whole: dict | None = None, whole_excl: tuple = (), held_obs: set | None = None,
-                 photos_path: str = CANDID_PHOTOS) -> tuple[list, dict]:
+                 photos_path: str = CANDID_PHOTOS, part: dict | None = None, part_prompts: tuple = ()) -> tuple[list, dict]:
     """D-053 --candid: the candid photos' train targets (data/candid_boxes.py scenes: OWLv2 boxes whose crop ranks the
     observation's genus within 10) as boxed items in load_items' format (path, frac boxes, labels = genus index + 1),
     after drop_nested as the trainer loads its boxes, for the given genera only; their ignore boxes (unconfirmed
     whole-plant boxes, probably neighbours of another genus) as {path: frac boxes}. whole: filled like load_items'.
     held_obs (--clean-split): observations whose photos stay out (the candid split follows splits.parquet, which
-    puts 437 candid train observations in boxes_v3's val)."""
+    puts 437 candid train observations in boxes_v3's val). part: filled like load_items' (D-053 --part-ignore-below,
+    --comp-whole-only)."""
     from ..data.pseudo_boxes import drop_nested
     from ..eval.box_rules import PART_PROMPTS
     gi = {g: i for i, g in enumerate(genera)}
@@ -769,6 +770,9 @@ def candid_items(root, genera: list, boxes_path: str = CANDID_BOXES, ignore_path
         wh = (bx.prompt.notna() & ~bx.prompt.isin(PART_PROMPTS) & ~bx.prompt.isin(whole_excl)
               & ~bx.fallback.astype(bool)).to_numpy()
         whole.update({path[s]: wh[s:e] for s, e in zip(start, end)})
+    if part is not None:
+        pt = (bx.prompt.isin(part_prompts) & ~bx.fallback.astype(bool)).to_numpy()
+        part.update({path[s]: pt[s:e] for s, e in zip(start, end)})
     ign = {}
     ip = root / ignore_path
     if ip.exists():
@@ -1282,7 +1286,7 @@ def main() -> None:
         n_pt = sum(int(v.sum()) for v in part_all.values()); n_all = sum(len(v) for v in part_all.values())
         print(f"D-053 part ignore: on the real-photo and real-scene streams, the {n_pt:,} of {n_all:,} train boxes with a "
               f"part or ambiguous prompt ({', '.join(PART_PROMPTS + AMBIGUOUS_PROMPTS)}) become ignore regions where they "
-              f"cover under {args.part_ignore_below:g} of the training view (candid photos carry no prompt flags)", flush=True)
+              f"cover under {args.part_ignore_below:g} of the training view", flush=True)
     if args.eval_only and args.eval_genera:
         keep = set(json.loads((root / args.eval_genera).read_text())["genera"])
         splits = {k: [it for it in v if genera[it[2][0] - 1] in keep] for k, v in splits.items()}
@@ -1354,7 +1358,8 @@ def main() -> None:
     if args.candid and live:
         c_items, candid_ign = candid_items(root, genera, whole=whole_all,
                                            whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()),
-                                           held_obs=held_vt[1] if held_vt is not None else None)
+                                           held_obs=held_vt[1] if held_vt is not None else None,
+                                           part=part_all, part_prompts=PART_PROMPTS + AMBIGUOUS_PROMPTS)
         seen = {it[0] for it in train}
         c_items = [it for it in c_items if it[0] not in seen]
         train = train + c_items
@@ -1429,7 +1434,8 @@ def main() -> None:
         if args.comp_whole_only:
             comp_src = whole_cutouts(comp_items, part_all)
             print(f"D-053 composites cut out whole plants only: {len(comp_src):,} of {len(comp_items):,} real-box photos "
-                  f"have a box without a part or ambiguous prompt (its first such box is the cut-out)", flush=True)
+                  f"(candid photos included) have a box without a part or ambiguous prompt (its first such box is the "
+                  f"cut-out)", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_src, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
                             scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr,

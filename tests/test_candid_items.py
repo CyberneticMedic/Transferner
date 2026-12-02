@@ -42,3 +42,12 @@ def test_candid_items():
         assert list(ign) == ["raw/candid/c1.jpg"] and np.allclose(ign["raw/candid/c1.jpg"], [[0.8, 0.0, 1.0, 0.2]])
         items2, _ = candid_items(root, ["Rubus"])
         assert [it[2].tolist() for it in items2] == [[1]]                                   # labels follow the genera list
+
+
+def test_candid_items_part_flags():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        _write(root)
+        part = {}
+        candid_items(root, ["Acer", "Rubus"], part=part, part_prompts=("a leaf", "a wildflower"))
+        assert part["raw/candid/c1.jpg"].tolist() == [False, True] and part["raw/candid/c2.jpg"].tolist() == [False]

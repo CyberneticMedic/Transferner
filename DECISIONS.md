@@ -946,6 +946,12 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - All real val photos: AP50 −0.008 [−0.010, −0.002], hits −187 [−278, −106], under 25% −30 [−56, −3], under 10% −28 [−41, −14], false rectangles +15 (n.s.). Scenes: neutral.
   - Open Images at 0.25: 1,274 hits against pn's 1,280, the same by size; training-time OI AP50 0.277 against 0.272.
   - **Closed:** teaching the rejected small whole plants as background is not what hides distant plants. Ignoring them costs small-plant hits.
+- **m8 (negatives v2 at the user's 10% rule)** against pn. The start-up check: plant-free frames are 14.72% of the 2,052,756 distinct training images and 10.50% of each step's samples ((0.15 × 32 + 0.09 × 96) / 128). pn's recipe reads 66,843 plant-free frames and no whole-frame negatives: about 4% of images and 3.75% of samples, short of the rule.
+  - All real val photos: AP50 +0.002 (n.s.), hits −121 [−207, −30], false rectangles +140 [+1, +274], under 10% −8 (n.s.). Scenes: neutral. At pn's precision: 19,259 hits (pn 19,424), 871 / 200 / 5 under 25% / 10% / 2%.
+  - Part of the hit loss is the gate: m8's top-5 gate passes 96.49% of real val photos against pn's 96.66%.
+  - Open Images at 0.25: 1,320 hits (pn 1,280), 0.433 false per photo (0.389). The training-time plant-free box rate (raw boxes on the fixed v1 val frames) is 0.112 against 0.097.
+  - Genus: top-1 0.785 against 0.787, encounter top-1 0.879 against 0.877.
+  - **Verdict:** a small box cost, the price of the rule. It goes into the retrain. Its gate at matched plant-free cost (its whole-frame negatives should lower plant-free top-5 mass) is being scored.
 - **Open Images at 0.25 for the other arms** (pn: 1,280 hits; 10 / 39 / 115 / 329 / 209 / 578 by size; 0.389 false per photo): m5 1,293 (0.375 false), m6 1,289 (0.390). None moves the sizes under 2%.
 - **Pool check, first run void:** the gate helper ran the model in train mode after `encounter_eval` (which ends in train mode), so BatchNorm statistics moved and every number after the first line is wrong. The one valid number is pn's pool top-1 on today's pool, 0.863 (the trainer's 0.863). The fixed script runs again after m8.
 - **Where Open Images plants are lost** (pn, OI val, 1,906 photos and 4,869 human boxes; ungated). 31% of the OI targets are under 0.5% of the frame (under 32 px at 448). Share of targets with a detection at IoU ≥ 0.5, by stage:

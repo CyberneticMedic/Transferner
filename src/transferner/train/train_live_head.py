@@ -339,24 +339,27 @@ class LiveBoxSet(Dataset):
     listed photo's high-resolution copy; plant-free frames, vegetation scenes and Open Images photos never do.
     comp_negatives=False (D-053): composites mine no hard negatives, so the trees and shrubs of their vegetation
     canvases (distinct distant plants, which the Open Images stream teaches as positives) are not taught as background.
+    part, part_ignore (D-053 --part-ignore-below): passed to the real-photo and real-scene BoxSets; a real-scene view
+    left with no target mines no hard negatives (its unboxed plants are mostly more of the same flowers and leaves).
     real_zoom (D-053 --real-zoom-out): a ClutterZoomOut for the real-photo stream, which otherwise never zooms out while
     composites are on (finding 7). Its canvas is a plant-free frame by default, so the anchors it adds around the
     shrunken photo are true negatives when mined; with vegetation canvases they would sit on unboxed plants (4c)."""
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
                  p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
-                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None, comp_negatives=True, real_zoom=None):
+                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None, comp_negatives=True, real_zoom=None,
+                 part=None, part_ignore=0.0):
         self.root, self.items, self.size = root, items, size
         self.comp_negatives = comp_negatives
         self.hr = hr
         self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
-                           whole=whole, hr=hr, zoom_fn=real_zoom)
+                           whole=whole, hr=hr, zoom_fn=real_zoom, part=part, part_ignore=part_ignore)
         self.pn_min_frame = pn_min_frame
         self.p_comp, self.p_neg, self.negs, self.vegs = p_comp, p_neg, negs, vegs
         self.p_oi, self.oi_items, self.p_scene, self.scene_items = p_oi, oi_items, p_scene, scene_items
         zoom_fn = ClutterZoomOut(root, vegs) if scene_zoom_out and scene_zoom_fill == "clutter" else None
         self.scene = (BoxSet(root, list(scene_items), size, True, low_light_p, photo, zoom_out=scene_zoom_out, wb_p=wb_p, ignore=ignore,
-                             zoom_fn=zoom_fn, hr=hr) if p_scene else None)
+                             zoom_fn=zoom_fn, hr=hr, part=part, part_ignore=part_ignore) if p_scene else None)
         self.oi_tf = v2.Compose([photometric(photo), v2.RandomResizedCrop(size, scale=(0.4, 1.0), antialias=True),
                                  v2.RandomHorizontalFlip(), v2.SanitizeBoundingBoxes(min_size=2)])
         self.fallback_off, self.comp_items = fallback_off, comp_items
@@ -450,7 +453,8 @@ class LiveBoxSet(Dataset):
             return self.openimages()
         if r < self.p_neg + self.p_comp + self.p_oi + self.p_scene:
             img, b, lab, g, ig = self.scene.sample(int(torch.randint(0, len(self.scene_items), ())))
-            return img, b, lab, self._soft([g - 1], [1.0]), (ig, True, NO_WHOLE)
+            neg_ok = not (self.scene.part_ignore > 0 and len(b) == 0)     # --part-ignore-below emptied it: no mining
+            return img, b, lab, self._soft([g - 1], [1.0]), (ig, neg_ok, NO_WHOLE)
         img, b, lab, g, ig, wh = self.full.sample_whole(i)
         off = self.items[i][0] in self.fallback_off
         if off:
@@ -1172,6 +1176,12 @@ def main() -> None:
                     "Images stream's human boxes only; the OWLv2 boxes that small are mostly flowers and leaves)")
     ap.add_argument("--atss-max-px", type=float, default=64.0, help="D-053: --assign atss_small/atss_oi adds ATSS positives to "
                     "plants with sqrt(box area) under this many pixels of the training frame (64 at 448 = 2%% of the frame)")
+    ap.add_argument("--part-ignore-below", type=float, default=0.0, help="D-053 (0 = off): on the real-photo and real-"
+                    "scene streams, an OWLv2 box with a part or ambiguous prompt (a leaf, a flower, a fruit, a tree trunk, "
+                    "a wildflower) covering under this share of the training view after the crop is an ignore region, "
+                    "neither positive nor negative. Training otherwise keeps every part box that is not 90%% inside a "
+                    "larger one as a plant (60%% of the train boxes; 90%% of those under 25%% of the photo), and most "
+                    "false boxes are pieces of the photographed plant")
     ap.add_argument("--no-comp-negatives", action="store_true", help="D-053: composites mine no hard negatives (the "
                     "trees and shrubs of their vegetation canvases are not taught as background)")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
@@ -1242,9 +1252,17 @@ def main() -> None:
     init_labels = root / Path(args.init).parent / "labels.json"
     init_genera = json.loads(init_labels.read_text())["genera"] if init_labels.exists() else None
     whole_all = {} if args.part_negatives > 0 and not args.eval_only else None      # {path: whole-plant flag per box}
+    part_all = {} if args.part_ignore_below > 0 and not args.eval_only else None     # {path: part-prompt flag per box}
+    from ..eval.box_rules import AMBIGUOUS_PROMPTS, PART_PROMPTS
     genera, family_of, families, splits = load_items(root, args.boxes, init["args"].get("fallback", "keep"), 0, args.seed,
                                                      genera=init_genera if args.eval_only else None, whole=whole_all,
-                                                     whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()))
+                                                     whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()),
+                                                     part=part_all, part_prompts=PART_PROMPTS + AMBIGUOUS_PROMPTS)
+    if part_all is not None:
+        n_pt = sum(int(v.sum()) for v in part_all.values()); n_all = sum(len(v) for v in part_all.values())
+        print(f"D-053 part ignore: on the real-photo and real-scene streams, the {n_pt:,} of {n_all:,} train boxes with a "
+              f"part or ambiguous prompt ({', '.join(PART_PROMPTS + AMBIGUOUS_PROMPTS)}) become ignore regions where they "
+              f"cover under {args.part_ignore_below:g} of the training view (candid photos carry no prompt flags)", flush=True)
     if args.eval_only and args.eval_genera:
         keep = set(json.loads((root / args.eval_genera).read_text())["genera"])
         splits = {k: [it for it in v if genera[it[2][0] - 1] in keep] for k, v in splits.items()}
@@ -1390,7 +1408,8 @@ def main() -> None:
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
                             scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr,
-                            comp_negatives=not args.no_comp_negatives, real_zoom=real_zoom)
+                            comp_negatives=not args.no_comp_negatives, real_zoom=real_zoom,
+                            part=part_all, part_ignore=args.part_ignore_below)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()

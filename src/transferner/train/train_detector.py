@@ -558,12 +558,13 @@ def photometric(kind: str):
 
 
 WHOLE_BIT = 1 << 24          # a label bit marking a whole-plant target while it rides through the crop (D-051)
+PART_BIT = 1 << 25           # a label bit marking a part-prompt box while it rides through the crop (D-053)
 
 
 class BoxSet(Dataset):
     def __init__(self, root, items: list, size: int, train: bool, low_light_p: float = 0.0, photo: str = "ssd",
                  zoom_out: bool = True, wb_p: float = 0.0, ignore: dict | None = None, whole: dict | None = None,
-                 zoom_fn=None, hr=None):
+                 zoom_fn=None, hr=None, part: dict | None = None, part_ignore: float = 0.0):
         """ignore: {path: frac boxes} that are neither positive nor negative for the SSD loss (D-046b: boxes the
         BioCLIP check rejected on photos that keep others); they ride through the same crop as the targets.
         whole: {path: bool per target box (as in items)}, True for a whole-plant target (load_items(whole=...));
@@ -573,13 +574,18 @@ class BoxSet(Dataset):
         hr: {stored path: path of a verified higher-resolution copy of the same image} (anything with .get, e.g.
         train_live_head.HrCopies; --images-hr): a listed photo is decoded from its copy, which its fractional boxes
         and ignore boxes fit unchanged; every other photo from its stored path. ignore and whole stay keyed by the
-        stored path. None: the stored path always (the code before --images-hr)."""
+        stored path. None: the stored path always (the code before --images-hr).
+        part, part_ignore (D-053 --part-ignore-below): part = {path: bool per target box (as in items)}, True for a box
+        whose OWLv2 prompt is a part or ambiguous ('a leaf', 'a flower', 'a fruit', 'a tree trunk', 'a wildflower';
+        load_items(part=...)); with part_ignore F > 0, such a box covering under F of the training view after the crop
+        becomes an ignore box (neither positive nor negative). At F = 0 sampling is today's, bit for bit."""
         self.root, self.items, self.size, self.train, self.low_light_p = root, items, size, train, low_light_p
         self.hr = hr
         self.zoom_fn = zoom_fn if train else None
         if self.zoom_fn is not None:
             zoom_out = False
         self.wb_p, self.ignore, self.whole = wb_p, ignore or {}, whole or {}
+        self.part, self.part_ignore = part or {}, part_ignore
         if train:
             self.tf = v2.Compose([
                 photometric(photo),
@@ -618,6 +624,10 @@ class BoxSet(Dataset):
             lab_t = np.where(wh, lab | WHOLE_BIT, lab)
         else:
             lab_t = lab
+        pt = self.part.get(path) if self.part_ignore > 0 else None
+        if pt is not None:
+            assert len(pt) == len(lab), f"{path}: {len(pt)} part flags for {len(lab)} boxes"
+            lab_t = np.where(pt, lab_t | PART_BIT, lab_t)
         allf = np.concatenate([frac, ig]).astype(np.float32) if n_ig else frac
         alll = np.concatenate([lab_t, np.zeros(n_ig, lab.dtype)]) if n_ig else lab_t    # 0 marks an ignore box
         px = torch.tensor(allf) * torch.tensor([w, h, w, h])
@@ -633,6 +643,9 @@ class BoxSet(Dataset):
             img = field_degrade(img, self.size, self.low_light_p)
         b, l = tgt["boxes"].as_subclass(torch.Tensor).float(), tgt["labels"].long()
         m = l == 0
+        if pt is not None:                                  # small part boxes join the ignore boxes
+            m = m | (((l & PART_BIT) != 0) & ((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]) < self.part_ignore * self.size ** 2))
+            l = l & ~PART_BIT
         if wh is None:
             return img, b[~m], l[~m], int(lab[0]), b[m], torch.zeros(int((~m).sum()), dtype=torch.bool)
         whole = (l & WHOLE_BIT) != 0
@@ -647,13 +660,15 @@ def collate(batch):
 
 
 def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, genera: list | None = None,
-               whole: dict | None = None, whole_excl: tuple = ()):
+               whole: dict | None = None, whole_excl: tuple = (), part: dict | None = None, part_prompts: tuple = ()):
     """-> genera (sorted, train), family_of (per genus), {split: [(path, frac boxes, labels)]}, image genus per split.
     genera: a fixed genus list (a trained checkpoint's labels.json); photos of other genera are dropped.
     whole: if a dict, it is filled with {path: bool per box, aligned with the item's boxes}: True where the box's
     OWLv2 prompt is a whole-plant prompt, i.e. not a part (eval/box_rules.PART_PROMPTS, the Y2 split: a leaf, a
     flower, a fruit, a tree trunk) and not a full-frame fallback box (D-051 part negatives). whole_excl: prompts that
-    are not flagged either (D-051 variant V2: "a wildflower", mostly single flower heads by eye)."""
+    are not flagged either (D-051 variant V2: "a wildflower", mostly single flower heads by eye).
+    part: if a dict, it is filled likewise with True where the prompt is in part_prompts and the box is not a fallback
+    (D-053 --part-ignore-below)."""
     bx = pd.read_parquet(root / boxes_path)
     ex_p = root / "manifests/exclude_uuids.parquet"            # D-045: homonym (wrong-species) rows
     if ex_p.exists():
@@ -698,6 +713,9 @@ def load_items(root, boxes_path: str, fallback: str, limit: int, seed: int, gene
             wh = (d.prompt.notna() & ~d.prompt.isin(PART_PROMPTS) & ~d.prompt.isin(whole_excl)
                   & ~d.fallback.astype(bool)).to_numpy()
             whole.update({path[s]: wh[s:e] for s, e, k in zip(start, end, sel) if k})
+        if part is not None:
+            pt = (d.prompt.isin(part_prompts) & ~d.fallback.astype(bool)).to_numpy()
+            part.update({path[s]: pt[s:e] for s, e, k in zip(start, end, sel) if k})
     return genera, family_of, families, splits
 
 

@@ -427,3 +427,76 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+# ------------------------------------------------------------------------------------------ D-053 part ignore
+PART_LABELS = {4, 9, 8}                                  # by box label: the part-prompt boxes of _items
+
+
+def test_part_ignore_moves_only_small_part_boxes_to_the_ignore_boxes():
+    """--part-ignore-below F: a part box covering under F of the view after the crop leaves the targets and joins the
+    ignore boxes; whole-plant boxes of any size stay targets; at F = 0 the samples are today's, bit for bit."""
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        items = _items(_photos(root))
+        ign = {items[0][0]: np.array([[0.6, 0.6, 0.7, 0.7]], np.float32)}
+        part = {p: np.isin(l, list(PART_LABELS)) for p, _, l in items}
+        F_ = 0.15
+        moved = kept_small_whole = 0
+        for train in (False, True):
+            base = BoxSet(root, items, S, train, 0.2, "jitter", wb_p=0.3, ignore=ign, whole=_whole_of(items))
+            off = BoxSet(root, items, S, train, 0.2, "jitter", wb_p=0.3, ignore=ign, whole=_whole_of(items), part=part)
+            on = BoxSet(root, items, S, train, 0.2, "jitter", wb_p=0.3, ignore=ign, whole=_whole_of(items), part=part,
+                        part_ignore=F_)
+            for s in range(12):
+                for i in range(len(items)):
+                    torch.manual_seed(s)
+                    ref = base.sample_whole(i)
+                    torch.manual_seed(s)
+                    a = off.sample_whole(i)
+                    torch.manual_seed(s)
+                    b = on.sample_whole(i)
+                    for x, y in zip(ref, a):
+                        assert (x == y) if isinstance(x, int) else torch.equal(x, y)
+                    assert torch.equal(ref[0], b[0]) and ref[3] == b[3]
+                    bx, lab = ref[1], ref[2]
+                    small = torch.tensor(np.isin(lab.numpy(), list(PART_LABELS))) & (
+                        (bx[:, 2] - bx[:, 0]) * (bx[:, 3] - bx[:, 1]) < F_ * S * S)
+                    assert torch.equal(b[1], bx[~small]) and torch.equal(b[2], lab[~small]) and torch.equal(b[5], ref[5][~small])
+                    assert torch.equal(b[4], torch.cat([bx[small], ref[4]]))
+                    moved += int(small.sum())
+                    kept_small_whole += int((~torch.tensor(np.isin(lab.numpy(), list(PART_LABELS)))
+                                             & ((bx[:, 2] - bx[:, 0]) * (bx[:, 3] - bx[:, 1]) < F_ * S * S)).sum())
+        assert moved > 0 and kept_small_whole > 0
+
+
+def test_part_ignore_reaches_both_real_streams_and_an_emptied_scene_view_mines_nothing():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        paths = _photos(root, 5)
+        items = _items(paths[:4]) + [(paths[4], np.array([[0.2, 0.2, 0.5, 0.5]], np.float32), np.array([4]))]  # parts only
+        part = {p: np.isin(l, list(PART_LABELS)) for p, _, l in items}
+        kw = dict(root=root, items=items, size=S, low_light_p=0.2, photo="jitter", wb_p=0.3, p_comp=0.0, p_neg=0.0,
+                  negs=[], vegs=[], fallback_off=set(), comp_items=items)
+        for p_scene in (0.0, 1.0):
+            k2 = {**kw, "p_scene": p_scene, "scene_items": items}
+            old, off, on = LiveBoxSet(**k2), LiveBoxSet(**k2, part=part), LiveBoxSet(**k2, part=part, part_ignore=1.01)
+            emptied = 0
+            for s in range(10):
+                for i in range(len(items)):
+                    torch.manual_seed(s)
+                    a = old[i]
+                    torch.manual_seed(s)
+                    b = off[i]
+                    torch.manual_seed(s)
+                    c = on[i]
+                    assert all(torch.equal(x, y) for x, y in zip(a[:3], b[:3])) and a[4][1] == b[4][1]
+                    assert torch.equal(a[0], c[0])
+                    assert not np.isin(c[2].numpy(), list(PART_LABELS)).any()          # every part box left the targets
+                    assert len(c[4][0]) == len(a[4][0]) + int(np.isin(a[2].numpy(), list(PART_LABELS)).sum())
+                    if p_scene and len(c[1]) == 0:
+                        assert c[4][1] is False
+                        emptied += 1
+                    elif len(c[1]):
+                        assert c[4][1] is True
+            assert (emptied > 0) == bool(p_scene)                    # the parts-only photo, drawn as a scene

@@ -338,16 +338,19 @@ class LiveBoxSet(Dataset):
     hr (--images-hr; as BoxSet's): the real-photo stream, the real-scene stream and the composites' cut-outs decode a
     listed photo's high-resolution copy; plant-free frames, vegetation scenes and Open Images photos never do.
     comp_negatives=False (D-053): composites mine no hard negatives, so the trees and shrubs of their vegetation
-    canvases (distinct distant plants, which the Open Images stream teaches as positives) are not taught as background."""
+    canvases (distinct distant plants, which the Open Images stream teaches as positives) are not taught as background.
+    real_zoom (D-053 --real-zoom-out): a ClutterZoomOut for the real-photo stream, which otherwise never zooms out while
+    composites are on (finding 7). Its canvas is a plant-free frame by default, so the anchors it adds around the
+    shrunken photo are true negatives when mined; with vegetation canvases they would sit on unboxed plants (4c)."""
 
     def __init__(self, root, items, size, low_light_p, photo, wb_p, p_comp, p_neg, negs, vegs, fallback_off, comp_items,
                  p_oi=0.0, oi_items=(), p_scene=0.0, scene_items=(), ignore=None, scene_zoom_out=True, whole=None,
-                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None, comp_negatives=True):
+                 pn_min_frame=PN_MIN_FRAME, scene_zoom_fill="flat", hr=None, comp_negatives=True, real_zoom=None):
         self.root, self.items, self.size = root, items, size
         self.comp_negatives = comp_negatives
         self.hr = hr
         self.full = BoxSet(root, items, size, True, low_light_p, photo, zoom_out=p_comp == 0, wb_p=wb_p, ignore=ignore,
-                           whole=whole, hr=hr)
+                           whole=whole, hr=hr, zoom_fn=real_zoom)
         self.pn_min_frame = pn_min_frame
         self.p_comp, self.p_neg, self.negs, self.vegs = p_comp, p_neg, negs, vegs
         self.p_oi, self.oi_items, self.p_scene, self.scene_items = p_oi, oi_items, p_scene, scene_items
@@ -1120,6 +1123,12 @@ def main() -> None:
                     "drop_nested removes on those photos become ignore regions (D-051 variant V1)")
     ap.add_argument("--pn-unflag", default="", help="with --part-negatives: comma-separated OWLv2 prompts not flagged as "
                     "whole plants, e.g. 'a wildflower' (D-051 variant V2)")
+    ap.add_argument("--real-zoom-out", type=float, default=0.0, help="D-053: probability that a real-photo stream sample is "
+                    "zoomed out (ClutterZoomOut: shrunk to 1/s, s ~ U(1, --real-zoom-side), and feathered onto a canvas); "
+                    "0 = off, the stream as before (it never zooms out while composites are on)")
+    ap.add_argument("--real-zoom-side", type=float, default=3.0, help="largest zoom-out factor s for --real-zoom-out")
+    ap.add_argument("--real-zoom-fill", choices=["plant-free", "vegetation"], default="plant-free",
+                    help="--real-zoom-out canvas: plant-free frames (their anchors are true negatives) or vegetation scenes")
     ap.add_argument("--no-scene-zoom-out", action="store_true", help="real-scene stream without RandomZoomOut (D-051 "
                     "ablation: zoom-out pastes the photo with hard edges on a flat fill, where only the small plants are targets)")
     ap.add_argument("--ignore-boxes", default="", help="boxes ignored by the SSD loss on train photos, e.g. "
@@ -1203,6 +1212,10 @@ def main() -> None:
             ap.error("--img-negatives needs the live recipe (a --preset, --negatives or --composite): its uniform target")
         if not 0.0 <= args.img_negatives < 1.0:
             ap.error("--img-negatives is a share in [0, 1)")
+        if args.real_zoom_out and not live:
+            ap.error("--real-zoom-out needs the live recipe (a --preset, --negatives or --composite): LiveBoxSet's stream")
+        if not 0.0 <= args.real_zoom_out <= 1.0 or args.real_zoom_side <= 1.0:
+            ap.error("--real-zoom-out is a probability in [0, 1] and --real-zoom-side a factor above 1")
         if not 0.0 <= args.min_negative_share < 1.0:
             ap.error("--min-negative-share is a share in [0, 1)")
         if args.images_hr and not (data_root() / args.images_hr).is_file():
@@ -1364,10 +1377,16 @@ def main() -> None:
                   f"{f', GTs under {args.mine_protect_px:g} px only' if args.mine_protect_px else ''}; negative floor "
                   f"{args.neg_floor} on {'plant-free images only' if args.neg_floor_empty_only else 'every image'}; "
                   f"composite negatives {'off' if args.no_comp_negatives else 'on'}", flush=True)
+        real_zoom = None
+        if args.real_zoom_out:
+            canv = negs_tr if args.real_zoom_fill == "plant-free" else vegs_tr
+            real_zoom = ClutterZoomOut(root, canv, p=args.real_zoom_out, side=(1.0, args.real_zoom_side))
+            print(f"D-053 real-photo zoom-out: p {args.real_zoom_out:g}, side 1-{args.real_zoom_side:g}, feathered onto "
+                  f"{len(canv):,} {args.real_zoom_fill} frames", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
                             negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
                             scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr,
-                            comp_negatives=not args.no_comp_negatives)
+                            comp_negatives=not args.no_comp_negatives, real_zoom=real_zoom)
         box_collate = collate_live
         vegs_val = negm[(negm.kind == "vegetation") & (negm.split == "val")].path.to_numpy()
         negs_val = negm[(negm.kind == "plant_free") & (negm.split == "val")].sample(1500, random_state=0).path.to_numpy()

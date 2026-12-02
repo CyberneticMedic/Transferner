@@ -1024,6 +1024,33 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - **What the extra val false boxes are** (40 random tile-added ones, by eye): mostly a single leaf or a single flower in a close-up, some small seedlings or moss clumps. Hence the close-up condition. On plant-free frames the gate already blocks 98.7% of frames, so tiles cost nothing there.
   - **Phone cost:** the Moto's live frame is 87 ms p50 (model 63 ms, preprocessing 23 ms; device log 2026-11-30) against the user's 200 ms budget. Four tiles every frame do not fit. Full frame plus one tile per frame, round robin (each quadrant every 4th frame, the tracker holding its boxes), is about 175 ms p50. It needs app work (Live.kt: the tile schedule, the box mapping and merge, the close-up condition) and a tuning entry; the Kotlin must match the Python port. Not done: the app is another workstream's, and it is the user's call.
 
+### Where the misses go, per target and per photo (2026-12-02 night)
+- **Method** (pn_s1, float, app rule B0 at 0.25; scratch `fate.py`, `photo_outcome.py`, `nohit_kind.py`): for each whole-plant target, the furthest app stage any detection at IoU ≥ 0.5 reaches. Order: gated, no detection in the top 100, ranked below the 6 candidates (split by score), score under the slider, second box under 0.4, contained in a kept box, beyond 4 kept, beyond 3 shown, shown. "Shown" counts any shown box at IoU ≥ 0.5, so it reads ~3% above the one-to-one hit counts.
+- **Open Images val (ungated, 4,869 targets):**
+
+  | Stage | < 0.5% | 0.5–1% | 1–2% | 2–10% | 10–25% | ≥ 25% |
+  |---|---|---|---|---|---|---|
+  | No detection in the top 100 | 1,348 | 175 | 118 | 182 | 27 | 135 |
+  | Rank > 6, score < 0.25 | 115 | 109 | 112 | 168 | 50 | 139 |
+  | Rank > 6, score ≥ 0.25 | 19 | 39 | 46 | 100 | 15 | 11 |
+  | Top 6, score < 0.25 | 15 | 17 | 28 | 78 | 38 | 137 |
+  | Second box under 0.4 | 8 | 21 | 23 | 51 | 23 | 29 |
+  | Contained, or beyond 4 kept / 3 shown | 1 | 12 | 38 | 80 | 16 | 0 |
+  | Shown | 9 | 47 | 116 | 344 | 216 | 614 |
+
+- **Open Images' small plants are mostly crowded plants.** 86% of targets under 0.5% sit in photos with more than 3 targets (median 12 per photo), as do 77% at 0.5–1% and 66% at 1–2%. With 3 boxes shown, a perfect detector could hit at most 3,111 of the 4,869 targets (64%); with 6 shown, 3,870.
+  - The 326 crowded photos (2,736 targets) get 384 hits against a 3-box ceiling of 978; only 44 photos reach it. The cap is not what binds first.
+  - In the 1,580 uncrowded photos (≤ 3 targets), plants are still lost by size: shown 4 of 216 under 0.5% (168 have no detection), 15 of 96 at 0.5–1%, 51 of 164 at 1–2%, 177 of 413 at 2–10%.
+  - The tile pass helps isolated plants too (uncrowded, < 0.5% / 0.5–1% / 1–2% / 2–10%: 5 / 11 / 44 / 174 → 18 / 18 / 61 / 210), not only crowded ones.
+- **Real val photos (24,272 Y2t whole-plant targets, 94% of them ≥ 25% of the frame):** lost at the gate 1,377; score under the slider 1,376; second box under 0.4 927; rank > 6 at < 0.25 673; no detection 278; contained 40; the kept and shown caps 90; shown 19,496.
+  - Per photo (23,773 with a whole-plant target): a hit 81.7%, boxes but none on a whole plant 11.4%, gated 5.5%, nothing drawn 1.3%. By the largest plant: 2–10% of the frame (359 photos) 43% hit, 36% boxes elsewhere, 18% gated; 10–25% (999) 64%, 27%, 7%.
+  - **What the app draws instead**, real photos whose largest plant covers 2–25% (403 photos with boxes and no hit): the best box is a "fills the frame" bracket on 138 (34%), a part target on 79, an unlabelled spot on 78, a box 1–4× too big on 58, a sub-extent on 36. Scenes: a bracket on 22 of 44. For plants ≥ 25%, 87% of the drawn boxes are sub-extents of the plant (a branch, a cluster): extent disagreement with OWLv2, mostly harmless to the user.
+  - So on wide real photos the leading miss is the whole-frame prior: 69% of val photos have a plant filling ≥ 80% of the frame, and the model fires the bracket when the plant is small.
+- **A bracket-aware second-box threshold is not the fix** (`rule_brk.py`, d051 pn): letting boxes after a bracket need only the slider adds 27 hits at 0.25 but raises false rectangles 0.172 → 0.214 per photo; at matched precision it is worse (19,049 hits at 0.181 against B0's 19,424 at 0.172). Closed.
+- **Training sizes:** whole-plant train boxes under 2% of the frame are 12% of `boxes_v3t` and 53% of the Open Images boxes. Composites never go below 2.25% (15% of the side). The real-photo stream never zooms out while composites are on (finding 7); the Open Images stream only zooms in (RandomResizedCrop 0.4–1.0).
+- **New option, `--real-zoom-out P`** (off by default; `tests/test_real_zoom.py`; full suite 171 passed): with probability P a real-photo stream sample is shrunk by s ~ U(1, `--real-zoom-side`, default 3) and feathered onto a plant-free frame (`--real-zoom-fill`), so the anchors around it are true negatives when mined. A contact sheet of 12 samples shows the boxes following the shrunken photo; the inset's edges stay visible, as in the composites.
+- **Queued** (`ops/scripts/ab_small_d053.sh`, starts after the full retrain's '[full] done', about 1 h 25 min per arm), two seeds each on the pn recipe so an effect can be told from run noise: at = pn + `--assign atss`; zo = pn + `--real-zoom-out 0.3`; at_s1 and zo_s1 with `--seed 1`. at and zo are compared against pn, the replicates against pn_s1 (`results/tables/box_small_*_d053.csv`). Nothing is exported.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

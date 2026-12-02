@@ -1101,6 +1101,27 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - In the user's walks, 150 frames passed the gate with a box at 0.25 or more and 103 showed one. 19 of the 47 losses are the confirmation rule's first frames; no shown box was under 10% of the frame.
   - Options, all the user's: a confirmation rule by size or score (show a small box at once when its score is high); motion compensation (shift tracks by the frame's median box motion or the gyroscope) before matching; a higher `walk_fps` if the battery allows (8 fps halves the motion per frame). Steadier small-plant scores from the model would help every option.
 
+### Two suspects checked and cleared, and the anchor floor measured (2026-12-02 night, CPU)
+- **The camera's YUV→RGB range is right.** Finding 7 suspected CameraX converts the full-range (JFIF) camera YUV with limited-range BT.601 constants, which would stretch contrast and clip shadows and highlights. The app's analyzer asks for `OUTPUT_IMAGE_FORMAT_RGBA_8888` (`LiveScreen.kt:144`), which CameraX converts in `libimage_processing_util_jni.so` (libyuv `Android420ToABGR`). The arm64 copy in the app's own release build holds exactly one constant table: UV coefficients 90 / 113 / 46 / 22 and Y gain 16,320. Those are libyuv's full-range JPEG constants. The limited-range table (Y gain 18,997) is absent from both the arm64 and x86_64 copies. Not a cause.
+- **The app squashes the frame to 448 as training does** (`Detections.kt`: boxes in squashed model-input pixels; `Preprocess.detectorInput`). Not a cause.
+- **Lowering the 45 px anchor floor is not the small-plant lever; a stride-8 level would be** (scratch `anchor_ceiling.py`, `anchor_ceiling2.py`, `anchor_ceiling3.py`). Open Images val, 4,869 targets. The table gives the share with any anchor at IoU ≥ 0.5, which is the most an IoU-matched anchor can ever learn:
+
+  | Anchors | Count | < 0.2% (949) | 0.2–0.5% (566) | 0.5–1% (420) | 1–2% (481) | 2–10% (1,003) | ≥ 10% (1,450) |
+  |---|---|---|---|---|---|---|---|
+  | Today: 6 levels, `min_ratio` 0.1 | 6,300 | 0.00 | 0.00 | 0.91 | 0.91 | 0.82 | 0.99 |
+  | `min_ratio` 0.05 (the 6 levels' scales move) | 6,300 | 0.10 | 0.49 | 0.44 | 0.65 | 0.81 | 0.99 |
+  | + a stride-8 level (56 × 56) at 0.05, ratios 1 and 2 | 18,844 | 0.21 | 0.89 | 0.94 | 0.91 | 0.82 | 0.99 |
+  | + a stride-8 level at 0.04 | 18,844 | 0.38 | 0.76 | 0.94 | 0.91 | 0.82 | 0.99 |
+
+  - Moving the floor to 0.05 on today's stride-16 grid trades the 0.5–2% band (901 targets: 0.91 → 0.44–0.65) for the 0.2–0.5% band (566: 0 → 0.49). A 22 px anchor on a 16 px grid is rarely centred on a plant that size. Not worth an arm.
+  - A stride-8 level adds anchors without moving the others, so only the tiny bins change. The 566 plants at 0.2–0.5% of the frame (20–32 px at 448) go from no anchor at IoU 0.5 to 89%.
+  - **Its cost:**
+    - The app's objectness needs every location's genus logits (1,398 genera), so a full stride-8 head adds about 1.2 GMACs (the genus 1 × 1 on 3,136 locations). The cheap form takes the genus evidence from the stride-16 map, upsampled ×2, and adds only a background logit and box regression at stride 8 on MNv4's 80-channel features (about 10M MACs). The app decodes against the sidecar's anchors, so 18,844 anchors need no app change beyond the top-k cost.
+    - Training materialises `cls_logits` as a float32 (batch, anchors, 1 + genera) tensor: 1.1 GB per step at batch 32 today, 3.4 GB with the stride-8 anchors, before log-softmax and gradients. The GPU already sits near 24 GiB. It needs `ssd_loss_batched` to compute the per-anchor cross-entropy from the background logit, the location's log-sum-exp over genera and the target genus's logit, without the full tensor. Its tests must show the same losses and gradients. That rewrite would also cut today's memory.
+    - Append the level last, with its own anchor generator concatenated after today's six. Then every existing module index, d046's weights and the whole-frame head's `feats[1]` stay as they are.
+  - **Its likely upside is small.** The zoomed tile pass (above) is a proxy: 1.67× zoom took Open Images hits under 0.5% from 8 to 55 of 1,515. Most of these plants are in crowded photos where the 3-box cap binds anyway, and no box shown in the user's walks was under 10% of the frame. The larger, cheaper levers for small plants stay app-side: the gate, the caps, the tracker's confirmation and the orientation.
+  - Not built. It is a design change with an export and a new sidecar, so it needs the user's go-ahead after the ATSS and zoom-out arms report.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

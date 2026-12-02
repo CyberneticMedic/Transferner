@@ -340,7 +340,13 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
                      but it also halves the positives of plants over ~8% of the frame (13.7 -> 6.5 at 128 px) and
                      swaps half of a 45-90 px plant's IoU >= 0.5 anchors for IoU ~0.35 ones (D-053 arms at/at_s1:
                      Open Images < 0.5% of the frame 8-10 -> 30-34 hits, real val whole-plant hits -141 to -300 at
-                     matched precision, 'no box at all' on plants >= 25% of the frame up a third).
+                     matched precision, 'no box at all' on plants >= 25% of the frame up a third). "atss_oi":
+                     atss_small for class-agnostic GTs only (label -1, the Open Images stream's human boxes). The
+                     OWLv2 boxes under 64 px that training keeps are mostly single flowers, leaves and fruit (train,
+                     after drop_nested, under 2% of the photo: 14.0k 'a wildflower', 7.3k 'a leaf', 1.9k 'a fruit',
+                     0.7k 'a flower', against 629 boxes with a whole-plant prompt); atss_small taught those, and on
+                     real val its extra false boxes were nearly all under 2% of the frame, most on a flower or leaf
+                     inside the photographed plant (D-053 as/as_s1).
       neg_floor_empty  neg_floor applies only to images without a positive (plant-free frames); an image with
                      positives mines 3 x its positives, as torchvision's SSD (the floor of 32 bound on 79% of
                      real photos: 32 negatives against one small plant).
@@ -355,12 +361,14 @@ def ssd_loss_batched(model: SSD, out, anchors0: torch.Tensor, targets, iou_thres
         n = len(t["boxes"])
         gt[i, :n], lab[i, :n], valid[i, :n] = t["boxes"], t["labels"], True
     iou = box_iou(gt.view(-1, 4), anchors0).view(B, G, A).masked_fill(~valid[..., None], -1.0)
-    if assign in ("atss", "atss_small"):
+    if assign in ("atss", "atss_small", "atss_oi"):
         assert levels is not None and len(levels) == A, f"assign='{assign}' needs each anchor's feature level"
         pos = atss_positives(gt, valid, anchors0, iou, levels, atss_k)
-        if assign == "atss_small":
+        if assign in ("atss_small", "atss_oi"):
             wh = (gt[..., 2:] - gt[..., :2]).clamp(min=0)
             small = (wh[..., 0] * wh[..., 1]).sqrt() < atss_max_px                    # (B, G)
+            if assign == "atss_oi":
+                small = small & (lab < 0)                                 # class-agnostic (Open Images) GTs only
             pos = (pos & small[..., None]) | (iou >= iou_thresh)
         best_v, matched = iou.masked_fill(~pos, -1.0).max(1)              # an anchor positive for two GTs: higher IoU
         matched = matched.masked_fill(best_v < 0, -1)

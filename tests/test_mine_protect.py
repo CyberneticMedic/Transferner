@@ -205,3 +205,20 @@ def test_atss_small_keeps_iou_positives_and_adds_atss_only_for_small_plants():
     assert bool((fg["atss_small"][1] == fg["iou"][1]).all())                    # the 300 px plant: today's positives
     assert int(fg["atss"][1].sum()) < int(fg["iou"][1].sum())                    # (plain ATSS gives it fewer)
     assert bool((fg["atss_small"] | ~fg["iou"]).all())                           # every IoU >= 0.5 positive is kept
+
+
+def test_atss_oi_adds_atss_positives_only_to_class_agnostic_small_plants():
+    m, anchors, lv = _model_anchors()
+    b = [204.0, 204.0, 228.0, 228.0]                                              # a 24 px plant in both images
+    targets = [{"boxes": torch.tensor([b]), "labels": torch.tensor([1])},          # an OWLv2 box (genus label)
+               {"boxes": torch.tensor([b]), "labels": torch.tensor([-1])}]         # an Open Images box (class-agnostic)
+    A = len(anchors)
+    reg, logits = torch.zeros(2, A, 4), torch.zeros(2, A, C)
+    fg = {}
+    for mode in ("iou", "atss_small", "atss_oi"):
+        st = {}
+        ssd_loss_batched(MODEL, {"bbox_regression": reg, "cls_logits": logits}, anchors, targets, assign=mode, levels=lv,
+                         stats=st)
+        fg[mode] = st["blocked"]
+    assert bool((fg["atss_oi"][0] == fg["iou"][0]).all()) and int(fg["iou"][0].sum()) == 1   # genus box: today's
+    assert bool((fg["atss_oi"][1] == fg["atss_small"][1]).all()) and int(fg["atss_oi"][1].sum()) >= 2

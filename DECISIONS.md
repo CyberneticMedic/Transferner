@@ -925,6 +925,23 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
     - The regional pool and trait set read `--emb`'s val without the box manifest's train photos and observations. The pool is 7,503 photos (20,352 today); the trait set 7,790.
     - A GPU check of pn's pool metrics on today's pool (seen and unseen halves) and on the clean pool is queued after m6.
   - A full re-split of `boxes_v3` to `splits.parquet` would also clean the box stream. It would invalidate every val target table and yardstick, so it is not proposed now.
+- **m6 (`--presence-head 1.0`) against pn:**
+  - All real val photos: AP50 +0.0175 [+0.014, +0.022], hits +146 [+62, +229], false rectangles −546 [−671, −411], under 10% −12 (n.s.), false brackets +108 [+46, +161].
+  - Scenes: AP50 +0.021 [−0.002, +0.043], false rectangles −38 [−70, −8]. Open Images false rectangles +3 (n.s.).
+  - Training-time val: genus top-1 0.785 against 0.787, pool top-1 0.861 against 0.863, scene AP50 0.540 against 0.534, OI AP50 0.277 against 0.272, plant-free box rate 0.103 against 0.097.
+  - The extra objective helps the boxes as well (likely through the shared trunk) at no genus cost. Carry it into the retrain.
+  - **As a gate** (m6's own logit against its top-5 gate, `presence_feats.py` val sets; share of photos that show a box, the gate passing and the top box ≥ 0.25):
+
+    | Gate, at plant-free cost | Plant-free | OI all | OI < 2% | OI 2–10% | iNat < 10% | iNat 10–25% | iNat ≥ 25% | Scenes | Vegetation |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Top-5 ≥ 0.523 (today) | 0.73% | 0.334 | 0.091 | 0.084 | 0.797 | 0.961 | 0.943 | 0.948 | 0.148 |
+    | Presence ≥ 4.67 | 0.72% | 0.466 | 0.262 | 0.344 | 0.844 | 0.939 | 0.917 | 0.929 | 0.386 |
+    | Top-5 ≥ 0.175 | 2.04% | 0.566 | 0.360 | 0.377 | 0.922 | 0.989 | 0.985 | 0.975 | 0.515 |
+    | Presence ≥ 3.16 | 2.04% | 0.645 | 0.480 | 0.564 | 0.938 | 0.989 | 0.985 | 0.974 | 0.654 |
+
+    - At today's cost the presence gate shows boxes on 2.9× the OI photos whose largest plant is under 2% of the frame, and 4× those at 2–10%, but loses 2–3 points on iNat close-ups and scenes. An OR of the two gates at the same cost does not escape that trade (best OR: OI 0.46, iNat ≥ 25% 0.91).
+    - At 2% plant-free cost the presence gate matches top-5 on iNat and wins on OI (0.645 against 0.566).
+    - Using it needs an export output, a sidecar entry, app code and a gate re-fit. The cost point is the user's choice.
 - **Where Open Images plants are lost** (pn, OI val, 1,906 photos and 4,869 human boxes; ungated). 31% of the OI targets are under 0.5% of the frame (under 32 px at 448). Share of targets with a detection at IoU ≥ 0.5, by stage:
 
   | Stage | < 0.5% (1,515) | 0.5–1% (420) | 1–2% (481) | 2–10% (1,003) | 10–25% (385) | ≥ 25% (1,065) |

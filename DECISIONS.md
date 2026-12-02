@@ -900,6 +900,32 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - The genus outputs are unchanged with it (same weights, eval mode). `detector_prior` and the export load checkpoints that carry it. The export does not emit it yet: that needs an output, a sidecar entry and app code.
   - Arm m6 = pn + `--presence-head 1.0` is queued after m5 (`ops/scripts/ab_presence_d053.sh`). Its box and genus rows against pn show what the head costs. Its own logit is then compared with its top-5 gate at matched plant-free cost on the gate-study sets.
 
+### Results that landed 2026-12-01 evening
+- **m1b and m1c** (the fixed protection, `--mine-protect-px 64`), all real val photos against pn (Y2t, app rule B0 at 0.25):
+  - m1b: hits +17 [−27, +64], under 25% −4, under 10% −4, false rectangles +231 [+149, +301], AP50 −0.005. Neutral.
+  - m1c (m1b + `--neg-floor-empty-only`): AP50 −0.016, false rectangles +1,490, under 25% +18 [+3, +32], under 10% −1. Worse.
+  - At matched precision (0.172 Y2t false rectangles per photo), table above: m1b 19,364 hits, 869 / 202 / 5 under 25% / 10% / 2%; m1c 19,066, 872 / 201 / 4. pn: 19,424, 879 / 209 / 5.
+  - **Closed:** protecting small plants' anchors from hard-negative mining is not a small-plant lever. Mining is not what hides them.
+- **m5 (`--candid`) against pn:**
+  - Scenes (2,563): AP50 +0.019 [+0.000, +0.037], hits +19 [+4, +33], false rectangles −40 [−72, −7].
+  - All real val photos: AP50 +0.016 [+0.012, +0.020], false rectangles −318 [−455, −179], hits +25 (n.s.), under 10% −17 [−31, −2], false 'fills the frame' brackets +139 [+73, +199].
+  - Open Images: training-time AP50 0.277 against 0.272; drawn false rectangles −27 [−59, +4].
+  - At matched precision it cannot reach pn's false-rectangle rate within the slider sweep (0.168 at 0.20): 19,538 hits, 872 / 194 / 3 under 25% / 10% / 2%.
+  - **Leak check:** the candid split follows `splits.parquet`, and `boxes_v3` keeps its own split (finding 6). 437 candid train observations have photos in boxes_v3 val: 1,009 of the 52,376 real val photos and 14 of the 2,563 scenes. Without those photos the result holds: all real AP50 +0.0157 [+0.012, +0.020], false rectangles −324; scenes AP50 +0.019, hits +19 [+4, +34], false rectangles −39 [−70, −5].
+  - **Verdict:** the only arm that helps cluttered scenes, at a small cost on plants under 10% and on whole-frame brackets. Carry it into the retrain, with `--clean-split`.
+- **Finding 6, the live head's validation is partly on its training photos** (since D-045):
+  - `boxes_v3` (built 2026-11-25) keeps the split of its build. The D-045 re-split (`splits.parquet`, `img_emb_v2`) moved 19,839 of its val photos into `img_emb_v2`'s train, and 19,821 of its train photos into `img_emb_v2`'s val. Test is identical in both (11,812 photos), so test numbers are clean. 528 observations also span boxes_v3's own train and val (665 val photos).
+  - The whole-frame stream trains on `--emb artifacts/img_emb_v2` train with genus labels. So it sees 29% of the detector's val photos.
+  - Whole-frame genus top-1 (pn, val): ToL photos it trained on 0.830, the rest 0.739; regional 0.882 against 0.853. The gate passes 96.8% against 95.6% of ToL photos.
+  - The trainer's regional pool (`pool_top1`, `encounter_top1`, `top50_recall`) and trait set read `artifacts/img_emb/val` (v1). 14,160 of its 20,352 photos (70%) are in `img_emb_v2`'s train. These metrics are inflated, and `--preset d044` selects on pool top-1.
+  - **Box metrics are not affected.** pn's whole-plant recall on val photos the whole-frame stream trained on, against the rest: ToL 0.771 against 0.773; regional 0.848 against 0.859. False rectangles per photo 0.186 against 0.172 (ToL). Every box result in D-051 and D-053 stands. Genus-metric deltas between arms share the inflation.
+  - **Fix: `--clean-split`** (off by default so running arms stay comparable; `tests/test_clean_split.py`):
+    - The whole-frame stream leaves out the box manifest's val/test photos and their observations: 21,124 of 1,614,525.
+    - `--candid` leaves out photos of those observations: 703 of 30,634.
+    - The regional pool and trait set read `--emb`'s val without the box manifest's train photos and observations. The pool is 7,503 photos (20,352 today); the trait set 7,790.
+    - A GPU check of pn's pool metrics on today's pool (seen and unseen halves) and on the clean pool is queued after m6.
+  - A full re-split of `boxes_v3` to `splits.parquet` would also clean the box stream. It would invalidate every val target table and yardstick, so it is not proposed now.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

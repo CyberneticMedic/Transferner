@@ -715,19 +715,26 @@ def scene_flags(items) -> np.ndarray:
 
 
 CANDID_BOXES, CANDID_IGNORE = "manifests/boxes_candid.parquet", "manifests/boxes_candid_ignore.parquet"
+CANDID_PHOTOS = "manifests/candid_photos.parquet"
 
 
 def candid_items(root, genera: list, boxes_path: str = CANDID_BOXES, ignore_path: str = CANDID_IGNORE,
-                 whole: dict | None = None, whole_excl: tuple = ()) -> tuple[list, dict]:
+                 whole: dict | None = None, whole_excl: tuple = (), held_obs: set | None = None,
+                 photos_path: str = CANDID_PHOTOS) -> tuple[list, dict]:
     """D-053 --candid: the candid photos' train targets (data/candid_boxes.py scenes: OWLv2 boxes whose crop ranks the
     observation's genus within 10) as boxed items in load_items' format (path, frac boxes, labels = genus index + 1),
     after drop_nested as the trainer loads its boxes, for the given genera only; their ignore boxes (unconfirmed
-    whole-plant boxes, probably neighbours of another genus) as {path: frac boxes}. whole: filled like load_items'."""
+    whole-plant boxes, probably neighbours of another genus) as {path: frac boxes}. whole: filled like load_items'.
+    held_obs (--clean-split): observations whose photos stay out (the candid split follows splits.parquet, which
+    puts 437 candid train observations in boxes_v3's val)."""
     from ..data.pseudo_boxes import drop_nested
     from ..eval.box_rules import PART_PROMPTS
     gi = {g: i for i, g in enumerate(genera)}
     bx = pd.read_parquet(root / boxes_path)
     bx = bx[(bx.split == "train") & bx.genus.isin(gi)]
+    if held_obs is not None:
+        ob = pd.read_parquet(root / photos_path, columns=["uuid", "observation_id"]).set_index("uuid").observation_id
+        bx = bx[~bx.uuid.map(ob).isin(held_obs).to_numpy()]
     bx = drop_nested(bx).sort_values("uuid", kind="stable").reset_index(drop=True)
     u, start = np.unique(bx.uuid.to_numpy(), return_index=True)
     end = np.append(start[1:], len(bx))
@@ -865,13 +872,16 @@ def negative_eval(model, net, root, paths, size, dev, mean, std, workers) -> dic
     return {"neg_box_rate": float(np.concatenate(boxed).mean()), "neg_mass_p50": float(np.median(np.concatenate(masses)))}
 
 
-def trait_items(root, gi, split="val", cap=20, seed=0) -> list:
+def trait_items(root, gi, split="val", cap=20, seed=0, emb: str = "artifacts/img_emb",
+                held: tuple[set, set] | None = None) -> list:
     """Non-specimen photos (all sources) of genera with cited trait rows, at most `cap` per genus: the guard
-    metric for encounter weighting (eval/trait_recall.py; garden edibles and hemlocks are rare in the pool)."""
+    metric for encounter weighting (eval/trait_recall.py; garden edibles and hemlocks are rare in the pool).
+    emb, held: as regional_pool."""
     repo = Path(__file__).resolve().parents[3]
     sp = pd.read_parquet(root / "manifests/species.parquet", columns=["class_idx", "scientific_name", "genus"])
     tg = set(sp[sp.scientific_name.isin(set(pd.read_csv(repo / "data/traits/species_traits.csv").scientific_name))].genus)
-    m = pd.read_parquet(root / f"artifacts/img_emb/{split}.parquet", columns=["uuid", "class_idx", "is_specimen"])
+    m = pd.read_parquet(root / f"{emb}/{split}.parquet", columns=["uuid", "class_idx", "is_specimen"])
+    m = drop_held(m, root, held)
     m = m[~m.is_specimen.fillna(False).astype(bool)].merge(sp[["class_idx", "genus"]], on="class_idx")
     m = m[m.genus.isin(tg) & m.genus.isin(gi)].merge(pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"]), on="uuid")
     m = m.sample(frac=1, random_state=seed).groupby("genus").head(cap)
@@ -901,11 +911,32 @@ def encounter_share(root, genera) -> np.ndarray:
     return c / c.sum()
 
 
-def regional_pool(root, split, gi) -> list:
+def box_split_observations(root, boxes_path: str, splits: tuple) -> tuple[set, set]:
+    """D-053 --clean-split: the uuids of the box manifest's photos in `splits` and their observation ids. boxes_v3
+    keeps the split of its build; the D-045 re-split (splits.parquet, img_emb_v2) moved 19,839 of its val photos
+    into img_emb_v2's train and 19,821 of its train photos into img_emb_v2's val (test is identical in both)."""
+    img = pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "observation_id"])
+    bx = pd.read_parquet(root / boxes_path, columns=["uuid", "split"]).drop_duplicates("uuid")
+    h = bx[bx.split.isin(splits)].merge(img, on="uuid", how="left")
+    return set(h.uuid), set(h.observation_id.dropna())
+
+
+def drop_held(m: pd.DataFrame, root, held: tuple[set, set] | None) -> pd.DataFrame:
+    """Rows of m (uuid column) whose photo or observation is not in held = (uuids, observation ids)."""
+    if held is None:
+        return m
+    obs = pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "observation_id"])
+    o = m[["uuid"]].merge(obs, on="uuid", how="left").observation_id.to_numpy()
+    return m[~(m.uuid.isin(held[0]).to_numpy() | pd.Series(o).isin(held[1]).to_numpy())]
+
+
+def regional_pool(root, split, gi, emb: str = "artifacts/img_emb", held: tuple[set, set] | None = None) -> list:
     """BioCLIP's regional photos of a split (non-specimen, genus known to the detector) as BoxSet items with a
-    dummy box: ~20K val photos, far more per common genus than the detector's capped boxed split."""
-    m = pd.read_parquet(root / f"artifacts/img_emb/{split}.parquet", columns=["uuid", "class_idx", "is_specimen", "source"])
+    dummy box: ~20K val photos, far more per common genus than the detector's capped boxed split. held: photos and
+    observations to leave out (--clean-split: the box manifest's train; emb: the image stream's embedding set)."""
+    m = pd.read_parquet(root / f"{emb}/{split}.parquet", columns=["uuid", "class_idx", "is_specimen", "source"])
     m = m[(m.source == "gbif_regional") & ~m.is_specimen.fillna(False).astype(bool)]
+    m = drop_held(m, root, held)
     sp = pd.read_parquet(root / "manifests/species.parquet", columns=["class_idx", "genus"])
     paths = pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"])
     m = m.merge(sp, on="class_idx").merge(paths, on="uuid")
@@ -934,8 +965,15 @@ def encounter_eval(model, net, items, size, enc, dev, mean, std, workers) -> dic
             "top50_recall": float((hit[m50 & m].sum()) / max(cnt[m50 & m].sum(), 1)), "pool_n": int(cnt.sum())}
 
 
+def pool_kwargs(root, args) -> dict:
+    """regional_pool / trait_items arguments: today's (img_emb v1's split) or, with --clean-split, --emb's split
+    without the box manifest's train photos and observations."""
+    return dict(emb=args.emb, held=box_split_observations(root, args.boxes, ("train",))) if args.clean_split else {}
+
+
 def eval_only(root, args, init, genera, family_of, splits, size, gi, dev) -> None:
     """Val and test metrics of a trained live checkpoint at --size (resolution sweeps without retraining)."""
+    pk = pool_kwargs(root, args)
     model = build(len(genera), load("detector")["model"]["backbone"], size, pretrained=False, head="shared", image_aux=True,
                   image_head=args.image_head, min_ratio=init["args"].get("min_ratio", 0.2))
     missing, _ = model.load_state_dict(init["model"], strict=False)
@@ -1004,10 +1042,10 @@ def eval_only(root, args, init, genera, family_of, splits, size, gi, dev) -> Non
                           negm[(negm.kind == "vegetation") & (negm.split == split)].path.to_numpy(), set(), items)
         row = {**{k: v for k, v in m.items() if k != "n"}, **{f"regional_{k}": v for k, v in r.items() if k != "n"},
                **mosaic_eval(model, net, splits[split], size, anchors0, dev, mean, std, w),
-               **encounter_eval(model, net, regional_pool(root, split, gi), size, enc, dev, mean, std, w),
+               **encounter_eval(model, net, regional_pool(root, split, gi, **pk), size, enc, dev, mean, std, w),
                **composite_eval(model, net, comp, size, anchors0, dev, mean, std, w),
                **negative_eval(model, net, root, negs, size, dev, mean, std, w),
-               **trait_eval(model, net, trait_items(root, gi, split), size, len(genera), dev, mean, std, w)}
+               **trait_eval(model, net, trait_items(root, gi, split, **pk), size, len(genera), dev, mean, std, w)}
         print(f"eval-only {args.eval_only} @ {size} {split} " + " ".join(f"{k} {v:.4f}" for k, v in row.items()), flush=True)
 
 
@@ -1068,6 +1106,10 @@ def main() -> None:
     ap.add_argument("--presence-head", type=float, default=0.0, help="D-053 (0 = off): weight of a plant-presence "
                     "logit's loss (BCE: 1 for every plant sample of both streams, 0 for plant-free frames); the logit is "
                     "one more 1x1 conv on the whole-frame head's hidden layer (output 'presence_logit')")
+    ap.add_argument("--clean-split", action="store_true", help="D-053: keep the box manifest's val/test photos and "
+                    "their observations out of the whole-frame stream and the candid photos (boxes_v3 keeps its build's "
+                    "split; img_emb_v2's train holds 19,839 of its val photos), and score the regional pool and trait "
+                    "sets on --emb's split without the box manifest's train observations")
     ap.add_argument("--candid", action="store_true", help="D-053: add the candid photos' train targets "
                     "(manifests/boxes_candid.parquet, data/candid_boxes.py scenes) to the boxed real-photo stream, with "
                     "their ignore boxes; the scene-like ones reach the real-scene stream through scene_flags")
@@ -1207,6 +1249,12 @@ def main() -> None:
     paths = pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", "path"])
     u = meta[~meta.is_specimen.fillna(False).astype(bool)].merge(sp, on="class_idx").merge(paths, on="uuid").merge(t, on="uuid")
     u = u[u.genus.isin(gi)].reset_index(drop=True)
+    held_vt = box_split_observations(root, args.boxes, ("val", "test")) if args.clean_split else None
+    if held_vt is not None:
+        n0 = len(u)
+        u = drop_held(u, root, held_vt).reset_index(drop=True)
+        print(f"D-053 clean split: {n0 - len(u):,} whole-frame photos of the box manifest's val/test observations "
+              f"left out ({len(u):,} remain)", flush=True)
     if args.limit_img:
         u = u.sample(args.limit_img, random_state=args.seed).reset_index(drop=True)
     u["g"] = u.genus.map(gi)
@@ -1250,7 +1298,8 @@ def main() -> None:
     candid_ign = {}
     if args.candid and live:
         c_items, candid_ign = candid_items(root, genera, whole=whole_all,
-                                           whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()))
+                                           whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()),
+                                           held_obs=held_vt[1] if held_vt is not None else None)
         seen = {it[0] for it in train}
         c_items = [it for it in c_items if it[0] not in seen]
         train = train + c_items
@@ -1414,7 +1463,10 @@ def main() -> None:
     im = pd.read_parquet(root / "manifests/images.parquet", columns=["path", "source"]).set_index("path").source
     regional = lambda items: [x for x in items if im.get(x[0]) == "gbif_regional"]
     val_reg = regional(splits["val"])
-    pool_val = regional_pool(root, "val", gi)
+    pk = pool_kwargs(root, args)
+    pool_val = regional_pool(root, "val", gi, **pk)
+    if pk:
+        print(f"D-053 clean split: regional pool {len(pool_val):,} {args.emb} val photos outside the box manifest's train", flush=True)
     print(f"{total:,} steps ({steps_per_epoch:,}/epoch), batch {args.batch_box}+{args.batch_img}; regional val {len(val_reg):,}", flush=True)
 
     log = RunLog(f"detector_{args.name}")
@@ -1427,7 +1479,7 @@ def main() -> None:
 
     last_row = [None]
 
-    trait_val = trait_items(root, gi) if live else []
+    trait_val = trait_items(root, gi, **pk) if live else []
 
     def evaluate_now():
         nonlocal best, best_step

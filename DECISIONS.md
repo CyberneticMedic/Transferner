@@ -1122,6 +1122,73 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - **Its likely upside is small.** The zoomed tile pass (above) is a proxy: 1.67× zoom took Open Images hits under 0.5% from 8 to 55 of 1,515. Most of these plants are in crowded photos where the 3-box cap binds anyway, and no box shown in the user's walks was under 10% of the frame. The larger, cheaper levers for small plants stay app-side: the gate, the caps, the tracker's confirmation and the orientation.
   - Not built. It is a design change with an export and a new sidecar, so it needs the user's go-ahead after the ATSS and zoom-out arms report.
 
+### The full retrain: `mnv4_live_d053_full` (2026-12-02 morning)
+- **Recipe:** m9 at full length, from d046 best, 2 epochs (33,194 steps, 01:41–07:00; `ops/scripts/full_d053.sh`). That is pn (part negatives 0.3), trunk slices out (`boxes_v3t` and thin-slice ignore), `--candid`, `--presence-head 1.0`, negatives v2 with the OWL cut on the v1 Open Images frames too, and `--clean-split`. True negatives are 14.15% of images and 10.50% of samples. Analyses on `final.pt` (float, CPU): `results/tables/box_full_d053_vs_d046_{val,test}.csv` and scratch `post_full.sh`, `secondary_sweep.py`, `walk_models.py`, `clean_cost.py`.
+- **Training val, final against step 0** (d046 on the same sets): whole-frame genus top-1 0.7950 against 0.7971; encounter top-1 0.8753 against 0.8675; pool top-1 0.8659 against 0.8579; composite AP50 0.959 against 0.959; scene AP50 0.544 against 0.562; Open Images AP50 0.285 against 0.267; raw plant-free box rate 0.123 against 0.087. The run dipped early and recovered, as D-046's own run did; the box rate peaked at 0.154 (step 4,000) and was still falling at the end.
+- **Against d046, app rule B0 at today's slider 0.25** (paired, 95% intervals):
+
+  | | Real val, all (Y2t) | Real test (Y2t) | Open Images val | Open Images test |
+  |---|---|---|---|---|
+  | Whole-plant hits | +244 [+154, +323] | +43 [+11, +72] | +138 [+105, +170] | +135 [+103, +167] |
+  | False rectangles per photo | 0.270 → 0.159 | 0.266 → 0.140 | 0.381 → 0.439 | 0.343 → 0.403 |
+  | App-rule AP50 | +0.125 | +0.131 | +0.017 | +0.011 |
+  | Hits under 25% of the frame | −54 [−80, −28] | −8 [−17, +0] | | |
+  | Hits under 10% | −18 [−35, −4] | +0 [−4, +4] | | |
+
+  - It is far more conservative on real photos, where it draws 41% fewer false rectangles. Its losses at 0.25 are targets that now score under the slider: 1,138 → 1,567 of 24,272. Fewer are lost to the gate (1,257 → 1,170) and to the second-box threshold (1,096 → 919). `fate.py`.
+  - The slider cannot buy the small plants back. Both models move little between 0.20 and 0.25, because every box after the first needs max(slider + 0.15, 0.4) and the 0.4 floor binds at both.
+- **At a matched false rate it beats d046 and every 3,000-step arm on every count** (0.160 Y2t false rectangles per real val photo, interpolated on each slider sweep; `matched1.py`):
+
+  | Model | Slider at 0.160 | Whole-plant hits | < 25% | < 10% |
+  |---|---|---|---|---|
+  | d046 | 0.461 | 17,219 | 823 | 180 |
+  | pn / pn_s1 | 0.275 / 0.264 | 19,219 / 19,377 | 863 / 852 | 202 / 200 |
+  | m6 / m6_s1 (presence head) | 0.254 / 0.273 | 19,544 / 19,478 | 872 / 888 | 196 / 207 |
+  | m9 (this recipe at 3,000 steps) | 0.285 | 19,094 | 873 | 194 |
+  | **full** | 0.216 | **19,706** | **888** | **205** |
+
+  At 0.12 false rectangles per photo the order is the same: full 18,873 hits; m6 18,734; pn_s1 18,547; m9 18,152. The full-length run gains about 600 hits over its own recipe at 3,000 steps; run-to-run noise is about ±75.
+  - **Open Images at a matched false rate** (`oi_size_sweep.py`): +60 to +75 hits, mostly plants of 2–10% and ≥ 25% of the frame. Under 1% is unchanged (8 and 43 hits against 7 and 34 at 0.25).
+  - **Per photo at 0.25** (`photo_outcome.py`): Open Images photos with a hit 55.0% → 60.2%, with nothing drawn 17.9% → 10.9%; real val 81.2% → 82.3%; scenes 80.1% → 81.4%. Real photos whose largest plant covers 2–25% lose 1–3 points at 0.25 (the conservative scorer).
+- **A looser second-box rule spends the precision it gained** (bundle tuning `secondary_floor`, `secondary_offset`; no retrain, no app code; slider 0.25; `secondary_sweep.py`):
+
+  | Model, second boxes need | Real false per photo | Real hits | < 25% | < 10% | OI hits | OI 0.5–10% | OI false per photo |
+  |---|---|---|---|---|---|---|---|
+  | d046, max(s + 0.15, 0.4) (today) | 0.270 | 19,385 | 938 | 223 | 1,254 | 459 | 0.385 |
+  | full, max(s + 0.15, 0.4) | 0.158 | 19,629 | 884 | 205 | 1,392 | 505 | 0.442 |
+  | full, max(s + 0.05, 0.3) | 0.215 | 20,114 | 924 | 222 | 1,461 | 542 | 0.543 |
+  | full, the slider (floor 0.25) | 0.258 | 20,424 | 944 | 229 | 1,496 | 556 | 0.616 |
+
+  - With the slider as the only threshold, the full model draws fewer false rectangles on real photos than d046 does today and hits more plants in every size band: +1,039 whole plants, +242 Open Images plants (+19%), +97 Open Images plants of 0.5–10%. The price is Open Images false rectangles (0.385 → 0.616 per photo). Most of those lie on vegetation Open Images leaves unboxed: of 40 random Open Images false rectangles checked by eye on 2026-12-01, about 25 lay on unboxed plants and about 6 on no plant.
+  - Applied to d046, the same loosening costs more: floor 0.25 takes its real false rate from 0.270 to 0.414.
+- **The user's walk frames** (local only; float; 77 frames with a plant, 79 without, as labelled in finding 1; `walk_models.py` reproduces d046's numbers there):
+
+  | Model | Plant frames with a box ≥ 0.25 | Shown, today's gate | Shown, top-5 ≥ 0.19 | No-plant frames shown, any of these |
+  |---|---|---|---|---|
+  | d046 | 64 | 40 | 55 | 0 |
+  | full | 67 | 40 | 57 | 0 |
+
+  - The full model's presence logit: median +8.2 on the plant frames and −4.1 on the no-plant frames. At 5.02 (the cut that matches today's plant-free cost, below) it shows 58 of the 67 plant frames with a box, and 1 "no-plant" frame. On inspection that frame holds plants, and it was taken with the phone sideways: it was mislabelled in finding 1's by-eye pass. Corrected, the walk counts are 78 plant frames and 78 without; no frame without a plant shows a box under any gate here.
+- **The gate at a matched plant-free cost** (6,952 clean plant-free val frames; shows a box = gate passes and top box ≥ 0.25; `presence_feats.py` sets, `clean_cost.py`):
+
+  | Gate (model) | Clean plant-free | OI all | OI < 2% | OI 2–10% | Real < 10% | Real all |
+  |---|---|---|---|---|---|---|
+  | top-5 ≥ 0.5233, today (d046) | 0.17% | 0.313 | 0.044 | 0.054 | 0.844 | 0.964 |
+  | top-5 ≥ 0.5233, today (full) | 0.16% | 0.332 | 0.058 | 0.060 | 0.812 | 0.959 |
+  | presence logit ≥ 5.02 (full) | 0.16% | 0.665 | 0.462 | 0.585 | 0.938 | 0.981 |
+  | top-5 ≥ 0.103 (d046) | 0.49% | 0.505 | 0.236 | 0.263 | 0.969 | 0.991 |
+  | top-5 ≥ 0.183 (full) | 0.49% | 0.531 | 0.222 | 0.268 | 0.922 | 0.982 |
+  | presence logit ≥ 3.37 (full) | 0.49% | 0.758 | 0.578 | 0.686 | 0.953 | 0.982 |
+
+  - Today's gate costs the same on both models. At that cost the full model's presence logit doubles the Open Images photos that show a box (0.33 → 0.67) and lifts those whose plants are under 2% from 6% to 46%. Its raw plant-free box rate is higher than d046's (above), but the gate absorbs it.
+  - The presence logit is stronger here than on m6 (0.527 at 0.14%), the same head at 3,000 steps.
+  - Real < 10% at today's gate is lower for the full model (0.812 against 0.844) because fewer of its boxes reach 0.25, the same conservatism as above.
+- **Verdict: the full retrain is better than d046 and is the ship candidate.** At matched precision it wins every count, small plants included, and its presence logit is the best gate measured. Nothing is exported or published. Shipping it needs, all the user's:
+  1. An INT8 export with the D-053 export fixes (boxes range over all levels, objectness shift), checked against float as before.
+  2. A slider and second-box choice. At today's tuning it draws 41% fewer false rectangles on real photos and 6% fewer small-plant hits (under 25%). With second boxes needing only the slider (floor 0.25, offset 0) it beats today's d046 on real false rectangles and on every hit count.
+  3. The gate. Today's top-5 gate works unchanged. The presence logit at 5.02 needs the export to emit it and the app to read it (`presence_boxes` on a new output).
+  4. Re-fitting `presence_warn` and `presence_boxes` (`presence_gate.py`). The warning gate is a safety trade and stays the user's.
+
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
   - The principled fix is a dedicated plant-presence logit in the whole-frame head: one more output, trained with a binary target (any plant, including scenes, Open Images and composites, against plant-free frames). The gate would then stop depending on how sure the genus is. It needs an export, app and gate re-fit.

@@ -972,6 +972,25 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
   - **pn_s1 against pn (the same recipe, `--seed 1`):** all real val photos AP50 +0.0109 [+0.0075, +0.0155], hits +65 (n.s.), false rectangles −278 [−418, −152], false brackets +166 [+104, +224], under 25% −21 (n.s.). Scenes: AP50 +0.017 [−0.002, +0.037], false rectangles −31 [−61, −1]. OI false −30. Training-time val: genus top-1 0.785 (0.787), scene AP50 0.533 (0.534), OI AP50 0.282 (0.272).
   - **So the run-to-run noise of a 3,000-step arm is about ±0.01–0.015 AP50 on all real val photos, ±300 false rectangles, ±150 brackets and ±0.01 OI AP50**, and the photo bootstrap calls it significant. m5's (+0.016, −318, +139) and m6's (+0.0175, −546, +108) gains over pn have the same shape and size: mostly pn being an unlucky draw. m7's −0.008 and m8's −121 hits are inside it too.
   - Read every D-053 arm-against-arm box delta under ~0.02 AP50 or ~400 false rectangles as unresolved until replicated. What stands: the INT8 export fixes (measured on one model), the size series (−0.04 to −0.10 at 640–720), m1–m4's 2,000 extra whole-frame brackets, finding 6, the OI funnel and the tile pass (one model, many photos), and the presence logit as a gate (within one model at matched cost).
+  - **Seed replicates landed (2026-12-02 01:21).** Against pn_s1, all real val photos:
+    - m6_s1 (presence head): AP50 −0.001 (n.s.), hits +176 [+95, +259], false rectangles +256 [+130, +382], under 25% +43 [+19, +69], false brackets +150. Scenes level.
+    - m5_s1 (candid photos): AP50 +0.000, hits +9 (n.s.), false rectangles +294 [+163, +418]. Scenes level.
+    - Each replicate against its seed-0 run: m6 −0.007 AP50 and +524 false rectangles; m5 −0.005 and +334. With pn (+0.011, −278), three identical-recipe pairs spread 0.005–0.011 AP50 and 280–520 false rectangles at a fixed slider.
+  - **At a matched false rate** (0.160 Y2t false rectangles per real val photo, interpolated on each arm's slider sweep; `matched1.py`), whole-plant hits:
+
+    | | seed 0 | seed 1 | mean |
+    |---|---|---|---|
+    | pn | 19,219 | 19,377 | 19,298 |
+    | m6 (presence head) | 19,544 | 19,478 | 19,511 (+213) |
+    | m5 (candid) | 19,348 | 19,287 | 19,318 (+20) |
+
+    - Identical-recipe pairs differ by +159, −66 and −60 hits, so one run carries about ±75 hits of noise and a two-seed mean difference about ±75 too.
+    - Presence head: +325 and +100, mean +213, about 3 noise widths. Candid: +129 and −90, mean +20.
+  - **OI at 0.25** (hits; hits under 2% of the frame): pn 1,280 / pn_s1 1,302 (164 / 168); m6 1,289 / m6_s1 1,293 (156 / 166); m5 1,293 / m5_s1 1,307 (150 / 153). No arm moves Open Images; candid is 14 under pn on small plants in both seeds, too small to call.
+  - **Verdict:**
+    - The presence head replicates: about +200 whole-plant hits (+1.1%) at matched precision on real val photos, in both seeds. Its AP50 gain does not (+0.018 at seed 0, −0.001 at seed 1). It does nothing for Open Images or small plants. With the gate result, it stays in the retrain.
+    - Candid photos have no replicated box effect; the seed-0 gain was pn's low draw. They stay in the retrain as varied training data at no measured cost (and the clean split keeps them off val and test).
+    - The full retrain (`ops/scripts/full_d053.sh`, the m9 recipe at 2 epochs) started at 01:21. Its single run against D-046 carries the same ±0.01 AP50 run noise.
 - **Open Images at 0.25 for the other arms** (pn: 1,280 hits; 10 / 39 / 115 / 329 / 209 / 578 by size; 0.389 false per photo): m5 1,293 (0.375 false), m6 1,289 (0.390). None moves the sizes under 2%.
 - **Pool check, first run void:** the gate helper ran the model in train mode after `encounter_eval` (which ends in train mode), so BatchNorm statistics moved and every number after the first line is wrong. The one valid number is pn's pool top-1 on today's pool, 0.863 (the trainer's 0.863). The fixed script runs again after m8.
 - **Where Open Images plants are lost** (pn, OI val, 1,906 photos and 4,869 human boxes; ungated). 31% of the OI targets are under 0.5% of the frame (under 32 px at 448). Share of targets with a detection at IoU ≥ 0.5, by stage:

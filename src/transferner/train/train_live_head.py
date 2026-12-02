@@ -466,6 +466,22 @@ class LiveBoxSet(Dataset):
         return img, b, lab, self._soft([g - 1], [1.0], box_loss=not off), (ig, True, wh)
 
 
+def whole_cutouts(items, part: dict) -> list:
+    """D-053 --comp-whole-only: composite sources whose cut-out (the item's first box) is a whole plant. Each item
+    becomes (path, its first box without a part or ambiguous prompt, that box's label); a photo with only part boxes
+    is left out; a photo without prompt flags (candid) keeps its first box."""
+    out = []
+    for path, frac, lab in items:
+        pt = part.get(path)
+        if pt is None:
+            out.append((path, frac, lab))
+            continue
+        k = np.flatnonzero(~pt)
+        if len(k):
+            out.append((path, frac[k[0]:k[0] + 1], lab[k[0]:k[0] + 1]))
+    return out
+
+
 def box_iou_1(b: torch.Tensor, others: torch.Tensor) -> torch.Tensor:
     ix = (torch.minimum(b[2], others[:, 2]) - torch.maximum(b[0], others[:, 0])).clamp(min=0)
     iy = (torch.minimum(b[3], others[:, 3]) - torch.maximum(b[1], others[:, 1])).clamp(min=0)
@@ -1182,6 +1198,9 @@ def main() -> None:
                     "neither positive nor negative. Training otherwise keeps every part box that is not 90%% inside a "
                     "larger one as a plant (60%% of the train boxes; 90%% of those under 25%% of the photo), and most "
                     "false boxes are pieces of the photographed plant")
+    ap.add_argument("--comp-whole-only", action="store_true", help="D-053: composites cut out only boxes without a part "
+                    "or ambiguous prompt (55%% of today's cut-outs are a leaf, flower, fruit, trunk or wildflower box, "
+                    "pasted as a plant at 15-50%% of the frame's side)")
     ap.add_argument("--no-comp-negatives", action="store_true", help="D-053: composites mine no hard negatives (the "
                     "trees and shrubs of their vegetation canvases are not taught as background)")
     ap.add_argument("--fallback-box-loss", choices=["keep", "vascular_off"], default="keep")
@@ -1252,13 +1271,14 @@ def main() -> None:
     init_labels = root / Path(args.init).parent / "labels.json"
     init_genera = json.loads(init_labels.read_text())["genera"] if init_labels.exists() else None
     whole_all = {} if args.part_negatives > 0 and not args.eval_only else None      # {path: whole-plant flag per box}
-    part_all = {} if args.part_ignore_below > 0 and not args.eval_only else None     # {path: part-prompt flag per box}
+    part_all = ({} if (args.part_ignore_below > 0 or args.comp_whole_only) and not args.eval_only
+                else None)                                                        # {path: part-prompt flag per box}
     from ..eval.box_rules import AMBIGUOUS_PROMPTS, PART_PROMPTS
     genera, family_of, families, splits = load_items(root, args.boxes, init["args"].get("fallback", "keep"), 0, args.seed,
                                                      genera=init_genera if args.eval_only else None, whole=whole_all,
                                                      whole_excl=tuple(x.strip() for x in args.pn_unflag.split(",") if x.strip()),
                                                      part=part_all, part_prompts=PART_PROMPTS + AMBIGUOUS_PROMPTS)
-    if part_all is not None:
+    if part_all is not None and args.part_ignore_below > 0:
         n_pt = sum(int(v.sum()) for v in part_all.values()); n_all = sum(len(v) for v in part_all.values())
         print(f"D-053 part ignore: on the real-photo and real-scene streams, the {n_pt:,} of {n_all:,} train boxes with a "
               f"part or ambiguous prompt ({', '.join(PART_PROMPTS + AMBIGUOUS_PROMPTS)}) become ignore regions where they "
@@ -1405,8 +1425,13 @@ def main() -> None:
             real_zoom = ClutterZoomOut(root, canv, p=args.real_zoom_out, side=(1.0, args.real_zoom_side))
             print(f"D-053 real-photo zoom-out: p {args.real_zoom_out:g}, side 1-{args.real_zoom_side:g}, feathered onto "
                   f"{len(canv):,} {args.real_zoom_fill} frames", flush=True)
+        comp_src = comp_items
+        if args.comp_whole_only:
+            comp_src = whole_cutouts(comp_items, part_all)
+            print(f"D-053 composites cut out whole plants only: {len(comp_src):,} of {len(comp_items):,} real-box photos "
+                  f"have a box without a part or ambiguous prompt (its first such box is the cut-out)", flush=True)
         box_ds = LiveBoxSet(root, train, size, args.low_light, args.photo, args.wb, args.composite, args.negatives,
-                            negs_tr, vegs_tr, off, comp_items, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
+                            negs_tr, vegs_tr, off, comp_src, args.oi, oi_tr, args.scene, scene_tr, ignore=ign,
                             scene_zoom_out=not args.no_scene_zoom_out, whole=pn, scene_zoom_fill=args.scene_zoom_fill, hr=hr,
                             comp_negatives=not args.no_comp_negatives, real_zoom=real_zoom,
                             part=part_all, part_ignore=args.part_ignore_below)
@@ -1432,7 +1457,7 @@ def main() -> None:
     sources = {"boxed photos": [it[0] for it in train]} if p_real > 0 else {}
     if live:
         if args.composite:
-            sources["composite plants"] = [it[0] for it in comp_items]
+            sources["composite plants"] = [it[0] for it in comp_src]
         if args.scene:
             sources["real scenes"] = [it[0] for it in scene_tr]
         if args.oi:

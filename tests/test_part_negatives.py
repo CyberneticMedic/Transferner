@@ -23,7 +23,7 @@ from torchvision.ops import box_iou
 
 from transferner.eval.box_rules import BoxTuning, EvalSet, compare_checkpoints, compare_report
 from transferner.train.train_detector import BoxSet, field_degrade, load_items, ssd_loss_batched, white_balance
-from transferner.train.train_live_head import LiveBoxSet, collate_live
+from transferner.train.train_live_head import LiveBoxSet, collate_live, whole_cutouts
 
 S = 448
 
@@ -500,3 +500,17 @@ def test_part_ignore_reaches_both_real_streams_and_an_emptied_scene_view_mines_n
                     elif len(c[1]):
                         assert c[4][1] is True
             assert (emptied > 0) == bool(p_scene)                    # the parts-only photo, drawn as a scene
+
+
+def test_whole_cutouts_takes_the_first_whole_plant_box_and_drops_parts_only_photos():
+    items = _items([f"p{k}.jpg" for k in range(4)]) + [("q.jpg", np.array([[0.2, 0.2, 0.5, 0.5]], np.float32), np.array([4]))]
+    part = {p: np.isin(l, list(PART_LABELS)) for p, _, l in items[:4] + items[4:]}
+    part.pop("p1.jpg")                                                   # no flags (a candid photo): kept as is
+    out = whole_cutouts(items, part)
+    assert [o[0] for o in out] == ["p0.jpg", "p1.jpg", "p2.jpg", "p3.jpg"]
+    assert out[0][2].tolist() == [3] and np.array_equal(out[0][1], items[0][1][:1])
+    assert out[1][0] == "p1.jpg" and out[1][1] is items[1][1] and out[1][2] is items[1][2]
+    assert out[2][2].tolist() == [2] and out[3][2].tolist() == [6]      # p3: label 6 (whole) comes first anyway
+    q = [("r.jpg", np.array([[0.1, 0.1, 0.2, 0.2], [0.3, 0.3, 0.9, 0.9]], np.float32), np.array([8, 5]))]
+    o = whole_cutouts(q, {"r.jpg": np.array([True, False])})
+    assert o[0][2].tolist() == [5] and np.array_equal(o[0][1], q[0][1][1:2])

@@ -1050,6 +1050,31 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **Training sizes:** whole-plant train boxes under 2% of the frame are 12% of `boxes_v3t` and 53% of the Open Images boxes. Composites never go below 2.25% (15% of the side). The real-photo stream never zooms out while composites are on (finding 7); the Open Images stream only zooms in (RandomResizedCrop 0.4–1.0).
 - **New option, `--real-zoom-out P`** (off by default; `tests/test_real_zoom.py`; full suite 171 passed): with probability P a real-photo stream sample is shrunk by s ~ U(1, `--real-zoom-side`, default 3) and feathered onto a plant-free frame (`--real-zoom-fill`), so the anchors around it are true negatives when mined. A contact sheet of 12 samples shows the boxes following the shrunken photo; the inset's edges stay visible, as in the composites.
 - **Queued** (`ops/scripts/ab_small_d053.sh`, starts after the full retrain's '[full] done', about 1 h 25 min per arm), two seeds each on the pn recipe so an effect can be told from run noise: at = pn + `--assign atss`; zo = pn + `--real-zoom-out 0.3`; at_s1 and zo_s1 with `--seed 1`. at and zo are compared against pn, the replicates against pn_s1 (`results/tables/box_small_*_d053.csv`). Nothing is exported.
+- **The gate fails by plant type** (real val, Y2t targets lost at the gate): grass 467 of 2,874 (16%), moss 113 of 554 (20%), trees 422 of 3,687 (11%), against shrubs 3%, ferns 1% and "a plant" 2%. The top-5 genus mass is low where genera look alike.
+  - m6's presence logit does not fix that at today's cost (grass 0.88 against top-5 0.90, trees 0.90 against 0.91, moss 0.91 against 0.86 of photos passing). It does at 2% cost (0.98, 0.99, 0.96). The next finding explains why the matched cost was the wrong reference.
+
+### The plant-free yardstick holds plants (2026-12-02 night)
+- **Every "plant-free cost" in D-044 to D-053 is measured on the v1 val frames** (`manifests/negatives.parquet`, 8,483: 5,404 COCO and 3,079 Open Images). COCO frames were chosen on COCO-stuff segmentation (no tree, grass, bush or flower pixels). Open Images frames were chosen on a human-verified negative "Plant" image label.
+- The negatives v2 OWL screen (`owl_cut` 0.15) scored every Open Images frame but dropped only the new ones. **Half of the v1 Open Images frames score at or above the cut** (1,531 of 3,079 in val; 12,126 of 23,967 in train).
+- **The frames where the gate fails are those.** d051 pn shows a box (gate and top box ≥ 0.25) on 70 val frames (0.83%): all 70 are Open Images, none COCO; 47 have OWL ≥ 0.30. By eye (contact sheet in the scratchpad), about 47 show real plants or leaves (palms, grass, foliage under an insect, a cycad, succulents, a maple leaf on pavement), about 8 are borderline (fruit, bark, an aquarium) and about 15 are plant-free (a chandelier, a toy, food, a honeycomb, an insect on paper).
+- **On the 6,952 clean val frames** (COCO, plus Open Images under the cut), today's gate costs 0.20% (pn) and 0.14% (m6), not 0.83% and 0.73%. Shows a box = gate and top box ≥ 0.25 (`presence_feats.py` sets: all 1,906 OI photos, 5,563 real val photos, by the largest plant):
+
+  | Gate (arm) | Clean plant-free | OI all | OI < 2% | OI 2–10% | Real < 10% | Real all |
+  |---|---|---|---|---|---|---|
+  | top-5 ≥ 0.5233, today (pn) | 0.20% | 0.322 | 0.058 | 0.076 | 0.797 | 0.953 |
+  | top-5 ≥ 0.188 (pn) | 0.49% | 0.460 | 0.200 | 0.195 | 0.938 | 0.980 |
+  | top-5 ≥ 0.026 (pn) | 0.99% | 0.696 | 0.484 | 0.626 | 0.953 | 0.980 |
+  | top-5 ≥ 0.5233, today (m6) | 0.14% | 0.334 | 0.091 | 0.084 | 0.797 | 0.952 |
+  | presence logit ≥ 4.24 (m6) | 0.14% | 0.530 | 0.324 | 0.428 | 0.906 | 0.958 |
+  | top-5 ≥ 0.198 (m6) | 0.49% | 0.540 | 0.316 | 0.336 | 0.922 | 0.978 |
+  | presence logit ≥ 3.02 (m6) | 0.49% | 0.657 | 0.491 | 0.569 | 0.938 | 0.978 |
+
+  - **Lowering `presence_boxes` from 0.5233 to about 0.19 costs about 0.5% of truly plant-free frames** and shows boxes on 46% of Open Images photos (32% today), 20% of those with plants under 2% (6%), and 94% of real photos whose plants are under 10% (80%). It is a bundle tuning value: no retrain and no app code. On the user's walk frames, top-5 ≥ 0.161 showed 57 of 64 plant frames and 0 of 79 no-plant frames (finding 1).
+  - With the presence logit (the retrain carries it; export and app work needed) the same 0.5% shows 66% of Open Images photos and 49% of those under 2%.
+  - The threshold is the user's call, and the warning gate (`presence_warn`) is a safety trade left alone here.
+- **Training data fixed:** the cut now applies to the v1 Open Images frames too. `manifests/negatives_v2.parquet`: 15,099 of them become `plant_suspect` (12,126 train), leaving 290,064 plant-free train frames (14.15% of training images, 10.50% of samples). Backups and the decision are in `ops/negv2/` (`*.bak-1202`, `rule.json` `owl_cut_v1`).
+  - The full retrain had run 25 minutes (about 1,700 of 33,194 steps) on the old manifest. It was stopped by PID and restarted at 01:41 on the fixed one; the stopped log is `train-mnv4_live_d053_full.stopped-0150.log`.
+  - The v1 manifest, which the yardsticks and the pn-recipe arms read, is unchanged, so earlier numbers stay comparable. From now on, read plant-free costs on the clean subset as well: the v1 val paths whose v2 kind is `plant_free`.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.

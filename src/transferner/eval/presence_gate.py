@@ -10,7 +10,9 @@ separate them. This picks the two thresholds on held-out frames, scored with the
   toxic       the same pool's photos of genera holding a cited toxic species: the live warning rule (a toxic
               genus in the top 8 at p >= 0.02) with and without the gate
   non-plant   manifests/negatives.parquet plant_free frames of the val split (COCO: no plant pixels; Open Images:
-              "Plant" verified absent)
+              "Plant" verified absent). D-053: about half of those Open Images frames show plants (OWLv2 >= 0.15;
+              negatives v2 moves them to plant_suspect), so the check also reports the pass rates on the frames
+              negatives_v2.parquet still holds plant_free ("nonplant_clean_*")
   presence_warn   the highest threshold that keeps --warn-keep of degraded plant frames (99.5%) AND adds at most
                   --max-added-miss (0.1 pt) of toxic warning misses (false positives over negatives)
   presence_boxes  keeps --boxes-keep of degraded plant frames (97%)
@@ -30,6 +32,19 @@ from torch.utils.data import DataLoader
 
 from ..train.train_detector import BoxSet, collate, field_degrade
 from ..utils.config import data_root, load
+
+
+NEG_V2 = "manifests/negatives_v2.parquet"
+
+
+def clean_free(root: Path, paths) -> np.ndarray | None:
+    """D-053: True for the plant-free frames that negatives v2 still holds plant_free (its OWLv2 screen moved Open
+    Images frames with plants to plant_suspect); None when there is no v2 manifest."""
+    p = Path(root) / NEG_V2
+    if not p.exists():
+        return None
+    kind = pd.read_parquet(p, columns=["path", "kind"]).drop_duplicates("path").set_index("path").kind
+    return pd.Series(np.asarray(paths)).map(kind).eq("plant_free").to_numpy()
 
 
 def auroc(pos: np.ndarray, neg: np.ndarray) -> float:
@@ -157,6 +172,10 @@ def main() -> None:
              "toxic_warning_miss_no_gate": round(float((~fires).mean()), 4), "toxic_warning_miss_added_by_gate": round(added(warn), 4),
              "nonplant_warn_gate_passes": round(float((nm >= warn).mean()), 4), "nonplant_boxes_gate_passes": round(float((nm >= boxes).mean()), 4),
              "by_source": by_src, "warn_keep": args.warn_keep, "max_added_miss": args.max_added_miss, "boxes_keep": args.boxes_keep}
+    cm = clean_free(root, neg.path)
+    if cm is not None:
+        check.update(nonplant_clean_n=int(cm.sum()), nonplant_clean_warn_gate_passes=round(float((nm[cm] >= warn).mean()), 4),
+                     nonplant_clean_boxes_gate_passes=round(float((nm[cm] >= boxes).mean()), 4))
     res = {"presence_warn": round(warn, 4), "presence_boxes": round(boxes, 4), "check": check}
     (d / "presence.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))

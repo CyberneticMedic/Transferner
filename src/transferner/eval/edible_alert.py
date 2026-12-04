@@ -65,7 +65,7 @@ def bioclip_check(root: Path, split: str, uuids: np.ndarray, sp: pd.DataFrame, g
     assert row.notna().all(), f"{int(row.isna().sum())} photos lack a BioCLIP embedding"
     row = row.to_numpy().astype(np.int64)
     e = np.load(root / f"artifacts/img_emb/{split}.npy", mmap_mode="r")
-    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu")
+    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu", weights_only=True)
     T = float((root / "artifacts/temperature.txt").read_text())
     canon, twin = name_twins(sp)
     sg = np.array([gi.get(g, -1) for g in sp.genus])

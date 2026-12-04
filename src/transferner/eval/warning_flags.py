@@ -654,7 +654,7 @@ def main() -> None:
     _, genus_of = np.unique(sp.genus.to_numpy(), return_inverse=True)
     counts = species_counts(root)
     enc = f"encounter_{args.weighting}"
-    pr = torch.load(root / args.probe, map_location="cpu")
+    pr = torch.load(root / args.probe, map_location="cpu", weights_only=True)
     T = float((root / args.temperature).read_text())
     nc = pr["W"].shape[0]                         # an older probe covers the first nc classes only
     assert nc <= len(sp)

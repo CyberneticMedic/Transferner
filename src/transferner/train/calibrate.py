@@ -79,7 +79,7 @@ def main() -> None:
     args = ap.parse_args()
     root = data_root()
     emb = root / args.emb
-    pr = torch.load(root / args.probe)
+    pr = torch.load(root / args.probe, weights_only=True)
     W, b, s = pr["W"].cuda(), pr["b"].cuda(), pr["scale"]
     logits_fn = lambda x: s * x.float() @ W.T + b                          # noqa: E731
     # a probe trained with linear_probe --merge-twins pins the second index of each duplicated name to -1e4:

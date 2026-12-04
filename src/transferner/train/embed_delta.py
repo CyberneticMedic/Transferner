@@ -70,7 +70,7 @@ def main() -> None:
     visual = model.visual.eval()
 
     if args.skew_check:
-        pr = torch.load(root / "artifacts/probe.pt", map_location="cuda")
+        pr = torch.load(root / "artifacts/probe.pt", map_location="cuda", weights_only=True)
         T = float((root / "artifacts/temperature.txt").read_text())
         m = pd.read_parquet(src / "test.parquet")
         m["row"] = np.arange(len(m))

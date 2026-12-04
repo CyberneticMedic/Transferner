@@ -57,7 +57,7 @@ def test_preds(name: str, head: str) -> tuple[np.ndarray, np.ndarray] | None:
     if not (d / "test.npy").exists():
         return None
     torch.set_num_threads(8)
-    pr = torch.load((d if head == "retrained" else prod_head_dir(root)) / "probe.pt", map_location="cpu")
+    pr = torch.load((d if head == "retrained" else prod_head_dir(root)) / "probe.pt", map_location="cpu", weights_only=True)
     W, b, s = pr["W"].float(), pr["b"].float(), pr["scale"]
     e = np.load(d / "test.npy", mmap_mode="r")
     pred = np.concatenate([(s * torch.from_numpy(np.asarray(e[i:i + 16384], np.float32)) @ W.T + b).argmax(-1).numpy()

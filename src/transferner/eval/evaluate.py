@@ -98,7 +98,7 @@ def main() -> None:
 
     text = torch.from_numpy(np.load(root / "artifacts/text_emb.npy")).cuda()
     scale = float((root / "artifacts/logit_scale.txt").read_text())
-    pr = torch.load(root / args.probe)
+    pr = torch.load(root / args.probe, weights_only=True)
     W, b = pr["W"].cuda(), pr["b"].cuda()
     T = float((root / args.temperature).read_text())
     models = {"zero_shot": predict(lambda x: scale * x @ text.T, e),

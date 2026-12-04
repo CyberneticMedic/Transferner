@@ -197,7 +197,7 @@ def main() -> None:
 def agreement(root: Path, ref: np.ndarray, got: np.ndarray, y: np.ndarray) -> dict:
     """Cosine and top-1 agreement (production head) of normalized embeddings `got` against `ref`."""
     cos = (got * ref).sum(1)
-    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu")
+    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu", weights_only=True)
     W, b, s = pr["W"].float().numpy(), pr["b"].float().numpy(), float(pr["scale"])
     p_ref, p_got = (s * ref @ W.T + b).argmax(1), (s * got @ W.T + b).argmax(1)
     return dict(cos_mean=float(cos.mean()), cos_min=float(cos.min()), top1_agree=float((p_ref == p_got).mean()),

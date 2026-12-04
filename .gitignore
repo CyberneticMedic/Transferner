@@ -35,3 +35,12 @@ proposal/*.log
 proposal/*.out
 proposal/*.blg
 .claude/
+# secrets never go in git (security/FINDINGS.md S-11)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+keystore.properties
+**/local.properties

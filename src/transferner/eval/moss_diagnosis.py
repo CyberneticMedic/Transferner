@@ -37,7 +37,7 @@ def main() -> None:
     root = data_root()
     emb = root / "artifacts/img_emb"
     sp = pd.read_parquet(root / "manifests/species.parquet").sort_values("class_idx").set_index("class_idx")
-    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu")
+    pr = torch.load(root / "artifacts/probe.pt", map_location="cpu", weights_only=True)
     text = torch.from_numpy(np.load(root / "artifacts/text_emb.npy")).float()
     zs_scale = float((root / "artifacts/logit_scale.txt").read_text())
     splits = pd.read_parquet(root / "manifests/splits.parquet", columns=["class_idx", "split", "is_specimen", "source"])

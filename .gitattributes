@@ -1,0 +1,8 @@
+# Line endings (security/FINDINGS.md S-11): the repo has a Windows checkout, and CRLF breaks shell scripts and gradlew on the
+# training box. Files already committed with CRLF (gradlew.bat, a few CSVs) keep their bytes: text=auto leaves CRLF files in the
+# index alone, while an explicit `*.bat text eol=crlf` would rewrite gradlew.bat, so it is left out.
+* text=auto eol=lf
+*.sh text eol=lf
+gradlew text eol=lf
+*.keystore binary
+*.jks binary

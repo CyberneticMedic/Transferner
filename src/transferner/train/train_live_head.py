@@ -89,7 +89,7 @@ def teacher(root, out_path, genera, args) -> pd.DataFrame:
     gi = {g: i for i, g in enumerate(genera)}
     G = len(genera)
     s2g = torch.tensor([gi.get(g, G) for g in sp.genus], device="cuda")
-    pr = torch.load(root / args.probe, map_location="cuda")
+    pr = torch.load(root / args.probe, map_location="cuda", weights_only=True)
     W, b, scale = pr["W"].float(), pr["b"].float(), float(pr["scale"])
     T = float((root / args.temperature).read_text())
     idx, prob = [], []
@@ -1271,7 +1271,7 @@ def main() -> None:
     args.size = size
     if args.eval_only:
         args.init = args.eval_only
-    init = torch.load(root / args.init, map_location="cpu")
+    init = torch.load(root / args.init, map_location="cpu", weights_only=True)
     init_labels = root / Path(args.init).parent / "labels.json"
     init_genera = json.loads(init_labels.read_text())["genera"] if init_labels.exists() else None
     whole_all = {} if args.part_negatives > 0 and not args.eval_only else None      # {path: whole-plant flag per box}
@@ -1662,7 +1662,7 @@ def main() -> None:
         print(f"smoke run: best selection metric ({args.select}) {best:.4f} at step {best_step}; no test", flush=True)
         log.close()
         return
-    ck = torch.load(out_dir / "best.pt", map_location=dev)
+    ck = torch.load(out_dir / "best.pt", map_location=dev, weights_only=True)
     model.load_state_dict(ck["model"])
     test = image_eval(model, net, splits["test"], size, family_of, dev, mean, std, args.workers_img)
     test.update(mosaic_eval(model, net, splits["test"], size, anchors0, dev, mean, std, args.workers_img))

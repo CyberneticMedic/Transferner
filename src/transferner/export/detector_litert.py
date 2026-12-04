@@ -77,7 +77,7 @@ def main() -> None:
     size = cfg["model"]["input"]
     d = root / "artifacts/detector" / args.name
     labels = json.loads((d / "labels.json").read_text())
-    ck = torch.load(d / args.ckpt, map_location="cpu")
+    ck = torch.load(d / args.ckpt, map_location="cpu", weights_only=True)
     model = build(len(labels["genera"]), cfg["model"]["backbone"], size, pretrained=False,
                   head=ck["args"].get("head", "ssdlite"), image_aux=ck["args"].get("aux_image", 0) > 0)
     model.load_state_dict(ck["model"])

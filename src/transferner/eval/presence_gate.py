@@ -64,7 +64,7 @@ def regional_pool(root, split, gi) -> list:
 
 def torch_runner(d: Path, ckpt: str, size: int, n_genera: int):
     from ..train.train_detector import Net, build, forward_raw
-    ck = torch.load(d / ckpt, map_location="cpu")
+    ck = torch.load(d / ckpt, map_location="cpu", weights_only=True)
     model = build(n_genera, load("detector")["model"]["backbone"], size, pretrained=False, head="shared", image_aux=True,
                   image_head=ck["args"].get("image_head", 1280), min_ratio=ck["args"].get("min_ratio", 0.2))
     model.load_state_dict(ck["model"]); model.to("cuda").eval()
@@ -126,7 +126,7 @@ def main() -> None:
         size = json.loads((d / args.tflite.replace(".tflite", ".json")).read_text())["size"]
         run, what = tflite_runner(d, args.tflite, args.threads)
     else:
-        size = torch.load(d / args.ckpt, map_location="cpu")["args"]["size"]
+        size = torch.load(d / args.ckpt, map_location="cpu", weights_only=True)["args"]["size"]
         run, what = torch_runner(d, args.ckpt, size, len(genera))
     sp = pd.read_parquet(root / "manifests/species.parquet", columns=["scientific_name", "genus"])
     tr = pd.read_csv(repo / "data/traits/species_traits.csv")

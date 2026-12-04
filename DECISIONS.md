@@ -1237,7 +1237,7 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - **Composites paste parts too.** The composite stream (0.25 of boxed samples) cuts out each source photo's first box. For 55% of the 265,685 sources that box carries a part or wildflower prompt, and it is pasted as a plant at 15–50% of the frame's side. The median part cut-out covers 35% of its photo; the median whole-plant one covers 98%. Only 2,497 of these photos also hold a whole-plant box.
 - **The training-val box metrics share the flaw.** `composite_ap50` scores val composites made by the same cut-out rule, and `scene_ap50` scores the val scene slice's OWLv2 boxes after `drop_nested`; both count part boxes as targets. The d046 preset's selection key is pool top-1 + 0.25 × the mean of composite, scene and Open Images AP50 − 0.25 × the plant-free box rate. So arms that stop boxing parts will look worse there, and are judged on Y2t and Open Images at a matched false rate instead.
 - **Queued: `--comp-whole-only`** (`ops/scripts/ab_comp_whole_d053.sh`, arms `cw` and `cw_s1`). Composites cut out a photo's first box without a part or ambiguous prompt and skip photos with only part boxes (`whole_cutouts`, tested). Candid photos are flagged the same way.
-- **Queue mishap (2026-12-02 12:58).** The `pi` and `cw` scripts gated on log text that their own "queued" lines contained, so both started together when the GPU went idle between `ao` and `ao_s1`. `cw` was stopped by PID after 3 minutes, and `pi` was left to finish; sharing the GPU only slows a run. One sequential chain (`ops/scripts/ab_chain_d053.sh`) now runs `pi`, `ao_s1`, `pi_s1`, `cw` and `cw_s1`.
+- **Queue mishap (2026-12-02 12:58).** The `pi` and `cw` scripts gated on log text that their own "queued" lines contained, so both started together when the GPU went idle between `ao` and `ao_s1`. `cw` was stopped by PID after 3 minutes, and `pi` was left to finish; sharing the GPU only slows a run. One sequential chain (`ops/scripts/ab_chain_d053.sh`) now runs `pi`, `ao_s1`, `pi_s1`, `cw` and `cw_s1`. Two more problems followed. (1) Fourteen DataLoader workers of the stopped `cw` run were orphaned and kept `/dev/kfd` open, so `cw`'s VRAM was never freed and `pi` hit an OOM at step 0 (13:04). (2) The chain's idle-GPU wait saw those workers as a GPU job and blocked from 13:04 to 21:15. The workers were stopped by PID at 21:15, and the chain restarted `pi` at 21:16. Stopping a run now means stopping its workers too, then checking that `rocm-smi --showpids` lists nothing.
 
 ### Proposed next, not done (need a decision or the A/B)
 - Gate: OR with box objectness (τ 0.7–0.8; pn costs about the same as ctl on plant-free frames, 1.9–2.5% against 0.83% today), or gate on the region windows' maximum.
@@ -1246,3 +1246,21 @@ All arms are 3,000 steps from `mnv4_live_d046`, scored on val against `mnv4_live
 - Float `boxes` output in the next export.
 - If m1–m3 help: carry them into the full retrain. Then try a stride-8 level or ATSS-style assignment, the in-between tall anchors, zoom-out on the real-photo stream, and per-GT loss weights. All need an export and app check. (2026-12-02: ATSS and zoom-out are measured above; zoom-out is dropped; `atss_small` costs real hits through flower and leaf boxes, and `atss_oi` is running.)
 - Yardsticks: add <1% and <2% strata, and treat trunk slices as ambiguous like wildflowers.
+
+## D-054 The security review (`security/`, EmmaLee, 2026-11-30) joins this branch; what is applied here and what is not (2026-12-04)
+`main` held a security workstream this branch lacked: a threat model, 11 ranked findings (S-01 to S-11), a remediation plan, a bundle-signing design and two read-only tools. It was merged here unchanged (it only adds `security/`). Its ground rules now bind this branch too:
+1. A change to a shipped warning path needs the monotone gate (D-051 (e)) re-run against the published catalog.
+2. A security control must fail closed.
+3. Every fix needs a test that fails before and passes after.
+
+- **Applied here (2026-12-04), all within the ML and repo lane:**
+  - S-11: `.gitattributes`, with `*.sh` and `gradlew` forced to LF. The `* text=auto eol=lf` default leaves the seven files already committed with CRLF byte-identical; an explicit `*.bat text eol=crlf` would have rewritten `gradlew.bat`, so it is left out. The secret patterns from the finding were added to `.gitignore`; no tracked file matches them.
+  - S-08 (in part): `weights_only=True` is explicit at 22 `torch.load` calls (all but `data/candid_boxes.py`, another workstream's uncommitted file). Both venvs (torch 2.9.1 and 2.14.1) already default to it, so nothing changes today. pytest: 178 passed, and real probe and detector checkpoints load.
+  - `bash security/tools/scan_repo.sh` finds no secrets beyond the known S-03 password. The remaining flags are the app findings below.
+- **Checked for S-07:** GitHub reports `main` as not protected. A deploy key cannot be limited to one branch, so the key this branch pushes with can also push `main`. Branch protection on `main` is a GitHub setting for the owner. `overnight.sh` still runs rounds with `--permission-mode auto`, and is not in cron.
+- **Not applied, for the user or the app workstream:**
+  - S-03: key rotation, which needs a reinstall on both phones.
+  - S-05: server token, bind address and a systemd unit under its own user, which needs sudo.
+  - S-01, S-02, S-04, S-06, S-09: app code.
+  - S-08 rest: `uv lock`, Hugging Face revision pins, checksums for bulk downloads.
+  - S-10: `safe_get`, which touches `openimages_plants.py` (another workstream's uncommitted change).

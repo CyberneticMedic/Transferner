@@ -491,7 +491,7 @@ def main() -> None:
         f.pop("check", None)
         (out / "focus.json").write_text(json.dumps(f))
 
-    pr = torch.load(root / args.probe, map_location="cpu")
+    pr = torch.load(root / args.probe, map_location="cpu", weights_only=True)
     W = pr["W"].float().numpy()
     W.astype("<f2").tofile(out / "head.bin")
     head = {"file": "head.bin", "n": int(W.shape[0]), "dim": int(W.shape[1]), "dtype": "float16",

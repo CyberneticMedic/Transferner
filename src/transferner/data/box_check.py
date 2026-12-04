@@ -94,7 +94,7 @@ def score(root, bx: pd.DataFrame, args) -> pd.DataFrame:
     genera = sorted(sp.genus.unique())
     gi = {g: i for i, g in enumerate(genera)}
     s2g = torch.tensor([gi[g] for g in sp.genus], device=dev)
-    pr = torch.load(root / args.probe, map_location=dev)
+    pr = torch.load(root / args.probe, map_location=dev, weights_only=True)
     W, b, scale = pr["W"].float(), pr["b"].float(), float(pr["scale"])
     T = float((root / args.temperature).read_text())
     G = len(genera)

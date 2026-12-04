@@ -927,7 +927,7 @@ def main() -> None:
           f"{n_dw} depthwise convs as shift-add, compile {args.compile}", flush=True)
 
     if args.eval_only:
-        ck = torch.load(root / args.eval_only, map_location=dev)
+        ck = torch.load(root / args.eval_only, map_location=dev, weights_only=True)
         model.load_state_dict(ck["model"])
         for split in ("val", "test"):
             m = evaluate(model, net, mk(splits[split], False), anchors0, size, family_of, dev, mean, std,
@@ -990,7 +990,7 @@ def main() -> None:
         print(f"stopped after {args.stop_after} epochs; best val ap50 {best:.4f} at epoch {best_ep}", flush=True)
         log.close()
         return
-    ck = torch.load(out_dir / "best.pt", map_location=dev)
+    ck = torch.load(out_dir / "best.pt", map_location=dev, weights_only=True)
     model.load_state_dict(ck["model"])
     val = ck["val"]
     test = evaluate(model, net, mk(splits["test"], False), anchors0, size, family_of, dev, mean, std,

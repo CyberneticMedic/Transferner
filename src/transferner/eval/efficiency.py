@@ -142,7 +142,7 @@ def cost(ev, res: int, quantized: bool) -> dict:
 
 
 def head_logits(root, head_dir):
-    pr = torch.load(head_dir / "probe.pt")
+    pr = torch.load(head_dir / "probe.pt", weights_only=True)
     T = float((head_dir / "temperature.txt").read_text())
     W, b, s = pr["W"].cuda(), pr["b"].cuda(), pr["scale"]
     return (lambda e: s * e @ W.T + b), T

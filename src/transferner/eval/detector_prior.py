@@ -45,7 +45,7 @@ def main() -> None:
     root, cfg = data_root(), load("detector")
     d = root / "artifacts/detector" / args.name
     labels = json.loads((d / "labels.json").read_text())
-    ck = torch.load(d / args.ckpt, map_location="cpu")
+    ck = torch.load(d / args.ckpt, map_location="cpu", weights_only=True)
     size = ck["args"].get("size") or cfg["model"]["input"]
     genera, family_of, families, splits = load_items(root, args.boxes, ck["args"].get("fallback", "keep"), 0, 0)
     assert genera == labels["genera"]

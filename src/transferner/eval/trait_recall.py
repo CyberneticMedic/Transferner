@@ -29,7 +29,7 @@ m = m.merge(pd.read_parquet(root / "manifests/images.parquet", columns=["uuid", 
 
 
 def run(ckpt, size):
-    ck = torch.load(root / ckpt, map_location="cpu")
+    ck = torch.load(root / ckpt, map_location="cpu", weights_only=True)
     genera = json.loads((root / Path(ckpt).parent / "labels.json").read_text())["genera"]
     gi = {g: i for i, g in enumerate(genera)}
     d = m[m.genus.isin(gi) & m.genus.isin(g_ed | g_tox)]
